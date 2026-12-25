@@ -1,0 +1,609 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Study chat-pass@1 · Virtue Crew chat and wide-screen pass</title>
+<style>
+:root {
+  color-scheme: dark;
+  --background: #101010; --foreground: #f0f0f0; --card: #1c1c1c; --secondary: #262626; --muted: #b8b8b8;
+  --border: #3b3b3b; --hairline: #2c2c2c; --input: #808080; --primary: #e9a45f; --primary-foreground: #211509; --ring: #f3b97a;
+  --success: #8fd7a3; --own: #33281d; --own-edge: #4b3a27; --rail: 14.5rem; --study: 44px;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; font-size: 16px;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--background); color: var(--foreground); -webkit-font-smoothing: antialiased; overflow: hidden; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+a { color: inherit; text-decoration: none; }
+ul { list-style: none; margin: 0; padding: 0; }
+h1, h2, h3, p { margin: 0; }
+svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+/* Study bar: prototype framing, not part of the product. */
+.study { height: var(--study); display: flex; align-items: center; gap: 14px; padding: 0 12px; background: #0b1622; border-bottom: 1px solid #1f3a57; color: #c9dcf0; font-size: 12px; white-space: nowrap; overflow-x: auto; }
+.study strong { color: #fff; }
+.study .seg { display: inline-flex; border: 1px solid #2c4c6e; border-radius: 8px; overflow: hidden; }
+.study .seg button { padding: 5px 10px; color: #c9dcf0; }
+.study .seg button[aria-pressed="true"] { background: #2c6fb0; color: #fff; }
+.study label { display: inline-flex; align-items: center; gap: 6px; }
+.study .sep { width: 1px; height: 20px; background: #1f3a57; }
+
+.app { height: calc(100% - var(--study)); display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); }
+.rail { display: flex; flex-direction: column; gap: 4px; padding: 16px 12px; background: var(--card); border-right: 1px solid var(--border); }
+.brand { display: flex; align-items: center; gap: 8px; padding: 0 8px; margin-bottom: 12px; font-weight: 700; font-size: 17px; letter-spacing: -.01em; }
+.brand-mark { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--secondary); font-size: 18px; }
+.rail nav { display: flex; flex-direction: column; gap: 4px; }
+.rail nav a { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 8px 12px; border-radius: 8px; font-weight: 600; color: var(--muted); }
+.rail nav a:hover { background: var(--secondary); color: var(--foreground); }
+.rail nav a[aria-current] { background: rgb(233 164 95 / .1); color: var(--primary); }
+.badge { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--primary); color: var(--primary-foreground); font-size: 12px; font-weight: 700; }
+.rail nav .badge { margin-left: auto; }
+.rail .me { margin-top: auto; display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: 8px; font-size: 14px; font-weight: 600; }
+.avatar { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 50%; background: #2f2f2f; color: #e6e6e6; font-size: 13px; font-weight: 700; position: relative; }
+.avatar.sm { width: 28px; height: 28px; font-size: 11px; }
+.avatar.lg { width: 72px; height: 72px; font-size: 22px; }
+.avatar.t1 { background: #3a2f4a; } .avatar.t2 { background: #1f3d3a; } .avatar.t3 { background: #47301f; } .avatar.t4 { background: #2a3a52; } .avatar.t5 { background: #45272c; }
+.avatar.crew { background: rgb(233 164 95 / .16); color: var(--primary); }
+.avatar .dot { position: absolute; right: -1px; bottom: -1px; width: 12px; height: 12px; border-radius: 50%; background: var(--success); border: 2px solid #161616; }
+
+.view { display: none; min-width: 0; min-height: 0; }
+body[data-view="chat"] .view-chat, body[data-view="meetups"] .view-meetups, body[data-view="crew"] .view-crew { display: grid; }
+.compare { display: none; position: fixed; inset: var(--study) 0 0 0; z-index: 50; background: #000; overflow: auto; }
+.compare img { display: block; width: 100%; }
+body.comparing .compare { display: block; }
+
+/* ---------- Chat ---------- */
+.view-chat { grid-template-columns: 20rem minmax(0, 1fr); height: 100%; }
+body.details .view-chat { grid-template-columns: 20rem minmax(0, 1fr) 20rem; }
+body.layout-center .view-chat { width: min(1168px, 100%); margin: 12px auto; height: calc(100% - 24px); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; background: #131313; }
+body.layout-center.details .view-chat { width: min(1440px, 100%); }
+
+.convs { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); background: #161616; }
+.convs-head { display: flex; align-items: center; justify-content: space-between; height: 60px; padding: 0 12px 0 20px; flex: none; }
+.convs-head h1 { font-size: 22px; letter-spacing: -.02em; }
+.icon-btn { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: var(--muted); }
+.icon-btn:hover { background: var(--secondary); color: var(--foreground); }
+.icon-btn.tonal { background: var(--secondary); color: var(--foreground); }
+.icon-btn.call { background: rgb(143 215 163 / .14); color: var(--success); }
+.conv-list { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 8px 12px; display: flex; flex-direction: column; gap: 2px; }
+.conv { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; column-gap: 12px; align-items: center; padding: 10px 12px; border-radius: 12px; }
+.conv:hover { background: #1e1e1e; }
+.conv[aria-current] { background: #2a2a2a; }
+.conv > span:nth-child(2) { min-width: 0; }
+.conv .name, .conv .preview { display: block; }
+.conv .name { font-weight: 600; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.conv .preview { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+.conv .meta { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; font-size: 12px; color: var(--muted); align-self: start; padding-top: 2px; }
+.conv.unread .name { font-weight: 700; }
+.conv.unread .preview { color: var(--foreground); }
+.conv.unread .meta time { color: var(--primary); font-weight: 600; }
+.conv-label { padding: 14px 12px 6px; font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #8c8c8c; }
+
+.thread { display: none; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
+body[data-conv="crew"] .thread-crew, body[data-conv="dm"] .thread-dm { display: flex; }
+.thread-head { display: flex; align-items: center; gap: 12px; height: 60px; padding: 0 16px 0 20px; border-bottom: 1px solid var(--border); flex: none; }
+.thread-head .title { font-weight: 700; font-size: 16px; }
+.thread-head .sub { font-size: 13px; color: var(--muted); }
+.thread-head .sub.free { color: var(--success); }
+.thread-head .actions { margin-left: auto; display: flex; gap: 6px; }
+.back { display: none; }
+.notice { display: flex; align-items: center; gap: 10px; margin: 8px auto 0; width: min(46rem, calc(100% - 32px)); padding: 4px 4px 4px 14px; border-radius: 10px; background: #17150f; border: 1px solid #3a3122; font-size: 13px; color: var(--muted); }
+.notice a { color: var(--foreground); text-decoration: underline; text-underline-offset: 3px; }
+.notice .icon-btn { width: 32px; height: 32px; margin-left: auto; }
+.timeline { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 16px 20px; }
+.col { width: min(46rem, 100%); margin: 0 auto; display: flex; flex-direction: column; }
+.day { align-self: center; margin: 16px 0 10px; padding: 3px 12px; border-radius: 999px; background: var(--secondary); color: var(--muted); font-size: 12px; font-weight: 600; }
+.unread-line { display: flex; align-items: center; gap: 10px; margin: 14px 0 6px; color: var(--primary); font-size: 12px; font-weight: 700; }
+.unread-line::before, .unread-line::after { content: ''; flex: 1; height: 1px; background: rgb(233 164 95 / .4); }
+.event { align-self: center; display: inline-flex; align-items: center; gap: 6px; margin: 10px 0; font-size: 13px; color: var(--muted); }
+.event svg { width: 14px; height: 14px; color: var(--success); }
+.event a { color: var(--foreground); text-decoration: underline; text-underline-offset: 3px; }
+
+.group { display: grid; grid-template-columns: 32px minmax(0, 1fr); column-gap: 10px; margin-top: 12px; align-items: end; }
+.group .who { grid-column: 2; display: flex; align-items: baseline; gap: 8px; margin: 0 0 3px 4px; font-size: 13px; }
+.group .who b { font-weight: 600; }
+.group .who time, .stamp { font-size: 12px; color: #8f8f8f; }
+.group .avatar { grid-column: 1; grid-row: 2; width: 32px; height: 32px; font-size: 11px; }
+.bubbles { grid-column: 2; grid-row: 2; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; }
+.bubble { position: relative; max-width: min(34rem, 86%); padding: 8px 13px; border-radius: 18px; background: var(--secondary); line-height: 1.45; overflow-wrap: anywhere; }
+.bubbles > .bubble:last-child, .bubbles > .tail { border-bottom-left-radius: 6px; }
+.group.own { grid-template-columns: minmax(0, 1fr); }
+.group.own .bubbles { grid-column: 1; grid-row: auto; align-items: flex-end; }
+.group.own .bubble { background: var(--own); box-shadow: inset 0 0 0 1px var(--own-edge); }
+.group.own .bubbles > .bubble:last-child, .group.own .bubbles > .tail { border-bottom-left-radius: 18px; border-bottom-right-radius: 6px; }
+.group.own .stamp { justify-self: end; margin: 3px 4px 0 0; }
+.bubble.mention { box-shadow: inset 3px 0 0 var(--primary); }
+.bubble .at { color: var(--primary); font-weight: 600; }
+.quote { display: block; margin: 0 0 6px; padding: 4px 9px; border-left: 3px solid var(--primary); border-radius: 6px; background: rgb(0 0 0 / .25); font-size: 13px; }
+.quote b { display: block; font-weight: 600; }
+.quote span { color: var(--muted); }
+.reactions { grid-column: 2; display: flex; gap: 4px; margin: -8px 0 0 10px; position: relative; z-index: 1; }
+.group.own .reactions { grid-column: 1; justify-self: end; margin: -8px 10px 0 0; }
+.reaction { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border-radius: 999px; background: var(--card); border: 1px solid var(--border); font-size: 12px; }
+.reaction.mine { border-color: var(--primary); background: #2c2218; color: var(--primary); }
+.toolbar { position: absolute; top: 50%; left: calc(100% + 6px); transform: translateY(-50%); display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--card); border: 1px solid var(--border); box-shadow: 0 6px 18px rgb(0 0 0 / .45); }
+.toolbar button { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 7px; color: var(--muted); }
+.toolbar button:hover { background: var(--secondary); color: var(--foreground); }
+.toolbar svg { width: 16px; height: 16px; }
+.bubble:not(.hovered) > .toolbar { display: none; }
+.bubble:hover > .toolbar { display: flex; }
+.group.own .toolbar { left: auto; right: calc(100% + 6px); }
+
+.card { align-self: flex-start; width: min(26rem, 100%); border: 1px solid var(--border); border-radius: 14px; background: var(--card); overflow: hidden; }
+.group.own .card { align-self: flex-end; }
+.meetup-card { padding: 12px 14px 10px; }
+.meetup-card .row { display: flex; gap: 12px; align-items: center; }
+.dateblock { display: grid; place-items: center; width: 44px; height: 46px; border-radius: 10px; background: var(--secondary); font-weight: 700; line-height: 1.05; flex: none; }
+.dateblock small { font-size: 11px; color: var(--primary); letter-spacing: .04em; }
+.meetup-card .t { font-weight: 600; }
+.meetup-card .s { font-size: 13px; color: var(--muted); }
+.rsvp { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 10px; }
+.rsvp button { height: 36px; border-radius: 9px; border: 1px solid var(--border); font-size: 14px; font-weight: 600; }
+.rsvp button[aria-pressed="true"] { background: rgb(143 215 163 / .14); border-color: rgb(143 215 163 / .5); color: var(--success); }
+
+.system { margin: 12px 0 0 42px; }
+.roundup { width: min(30rem, 100%); border: 1px solid #494135; border-radius: 14px; background: #1c1c1a; }
+.roundup header { display: flex; align-items: center; gap: 8px; padding: 12px 14px 0; font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--primary); }
+.roundup header svg { width: 15px; height: 15px; }
+.roundup header span { margin-left: auto; font-weight: 400; letter-spacing: 0; text-transform: none; color: #9d9a92; }
+.roundup h3 { padding: 10px 14px 2px; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #9d9a92; }
+.roundup li a { display: grid; grid-template-columns: 4rem minmax(0, 1fr) 16px; gap: 10px; align-items: center; min-height: 44px; padding: 6px 14px; }
+.roundup li + li a { border-top: 1px solid #2e2d28; }
+.roundup li a:hover { background: #23221e; }
+.roundup .when { font-size: 13px; font-weight: 600; color: #d5bc91; line-height: 1.2; }
+.roundup .when small { display: block; font-weight: 400; font-size: 12px; color: #9d9a92; }
+.roundup .what { font-weight: 600; font-size: 15px; line-height: 1.25; }
+.roundup .what small { display: block; font-weight: 400; font-size: 13px; color: #b8b5ad; }
+.roundup .what .ok { color: #a9c9ae; } .roundup .what .maybe { color: var(--primary); }
+.roundup svg { width: 16px; height: 16px; color: #77746c; }
+.roundup footer { display: flex; justify-content: space-between; align-items: center; padding: 6px 14px 10px; border-top: 1px solid #2e2d28; font-size: 12px; color: #9d9a92; }
+.roundup footer a { color: var(--primary); font-weight: 600; }
+.tip { width: min(30rem, 100%); padding: 10px 14px; border-radius: 14px; border: 1px solid rgb(233 164 95 / .22); background: rgb(233 164 95 / .06); font-size: 15px; line-height: 1.45; }
+.tip strong { display: flex; align-items: center; gap: 6px; color: var(--primary); font-size: 13px; margin-bottom: 2px; }
+.tip svg { width: 15px; height: 15px; }
+.tip p + p { color: var(--muted); font-size: 14px; }
+
+.jump { position: absolute; right: 20px; bottom: 84px; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--card); border: 1px solid var(--border); box-shadow: 0 6px 18px rgb(0 0 0 / .5); }
+.jump .badge { position: absolute; top: -8px; right: -6px; }
+.composer { flex: none; padding: 8px 16px 14px; }
+.composer .col { flex-direction: row; align-items: flex-end; gap: 8px; }
+.field { flex: 1; display: flex; align-items: flex-end; min-height: 46px; border: 1px solid #4a4a4a; border-radius: 23px; background: var(--card); padding: 2px; }
+.field:focus-within { border-color: var(--ring); box-shadow: 0 0 0 2px rgb(243 185 122 / .35); }
+.field .plus { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: var(--muted); }
+.field .plus:hover { background: var(--secondary); color: var(--foreground); }
+.field .editor { flex: 1; min-height: 40px; padding: 9px 14px 9px 4px; color: #8c8c8c; outline: none; }
+.send { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%; background: var(--primary); color: var(--primary-foreground); }
+.send svg { width: 19px; height: 19px; }
+
+.details-pane { display: none; border-left: 1px solid var(--border); padding: 16px; overflow-y: auto; background: #161616; }
+body.details .details-pane { display: block; }
+.details-pane h2 { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #8c8c8c; margin: 18px 0 8px; }
+.details-pane h2:first-child { margin-top: 4px; }
+.details-pane h2.free { color: var(--success); }
+.mini { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 12px; border: 1px solid var(--hairline); background: var(--card); margin-bottom: 6px; }
+.mini .t { font-weight: 600; font-size: 14px; } .mini .s { font-size: 12px; color: var(--muted); }
+.mini .icon-btn { margin-left: auto; width: 36px; height: 36px; }
+.profile-card { text-align: center; padding: 12px 0 4px; }
+.profile-card .avatar { margin: 0 auto 10px; }
+.profile-card .t { font-weight: 700; font-size: 17px; } .profile-card .s { font-size: 13px; color: var(--success); }
+.profile-card p { margin-top: 10px; font-size: 14px; color: var(--muted); line-height: 1.45; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--border); font-size: 14px; font-weight: 600; }
+.btn.primary { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); }
+.btn svg { width: 16px; height: 16px; }
+body[data-conv="crew"] .details-dm, body[data-conv="dm"] .details-crew { display: none; }
+
+/* ---------- Meetups and Crew, wide ---------- */
+.page { overflow-y: auto; height: 100%; }
+body[data-view="meetups"] .view-meetups, body[data-view="crew"] .view-crew { display: block; }
+.lane { width: min(1168px, 100%); margin: 0 auto; padding: 0 24px 40px; }
+.intro { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 25px 0 18px; }
+.intro h1 { font-size: 34px; letter-spacing: -1px; line-height: 1.15; }
+.intro p { margin-top: 8px; color: var(--muted); }
+.tabs { display: flex; gap: 18px; border-bottom: 1px solid var(--border); margin-bottom: 18px; }
+.tabs a { padding: 10px 2px; font-size: 14px; font-weight: 600; color: var(--muted); border-bottom: 2px solid transparent; }
+.tabs a[aria-current] { color: var(--primary); border-color: var(--primary); }
+.two { display: grid; grid-template-columns: minmax(0, 1fr) 21rem; gap: 28px; align-items: start; }
+.side { position: sticky; top: 16px; display: grid; gap: 12px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--border); font-size: 14px; font-weight: 600; }
+.chip[aria-pressed="true"] { background: var(--foreground); color: var(--background); border-color: var(--foreground); }
+.chip b { color: var(--primary); }
+.sect { margin: 20px 0 8px; font-size: 15px; font-weight: 700; }
+.panel { border: 1px solid var(--border); border-radius: 12px; background: var(--card); overflow: hidden; }
+.mrow { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 12px; }
+.mrow + .mrow { border-top: 1px solid var(--border); }
+.mrow .t { font-weight: 600; } .mrow .s { font-size: 14px; color: var(--muted); margin-top: 2px; }
+.status { padding: 3px 10px; border-radius: 999px; background: var(--secondary); font-size: 12px; font-weight: 700; color: var(--muted); }
+.status.warm { background: rgb(233 164 95 / .16); color: var(--primary); }
+.side .panel { padding: 14px; }
+.side h2 { font-size: 15px; font-weight: 700; margin-bottom: 4px; }
+.side p { font-size: 14px; color: var(--muted); line-height: 1.45; }
+.side .btn { margin-top: 10px; width: 100%; }
+.side .link { display: flex; justify-content: space-between; align-items: center; }
+.side .link a { text-decoration: underline; text-underline-offset: 3px; font-size: 14px; }
+.toolbar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px; }
+.search { display: flex; align-items: center; gap: 10px; height: 44px; width: min(22rem, 100%); padding: 0 14px; border: 1px solid #4a4a4a; border-radius: 999px; color: #8c8c8c; }
+.free-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: 10px; }
+.person { display: flex; align-items: center; gap: 12px; padding: 10px 12px; min-width: 0; }
+.person .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .person .s { font-size: 13px; color: var(--muted); }
+.person .s.free { color: var(--success); }
+.person .end { margin-left: auto; display: flex; gap: 6px; }
+.free-strip .person { border: 1px solid rgb(143 215 163 / .3); border-radius: 12px; background: rgb(143 215 163 / .05); }
+.people { display: grid; grid-template-columns: repeat(auto-fill, minmax(21rem, 1fr)); margin: 0 -1px -1px 0; }
+.people .person { box-shadow: inset -1px -1px 0 var(--border); }
+.sect.free { color: var(--success); }
+.note { margin-top: 18px; font-size: 13px; color: #8c8c8c; }
+
+/* ---------- Phone ---------- */
+.tabbar, .strip, .phone-top { display: none; }
+@media (max-width: 1023px) {
+  .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  .rail { display: none; }
+  .tabbar { display: flex; border-top: 1px solid var(--border); background: var(--card); padding: 6px 8px; }
+  .tabbar a { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 0; font-size: 12px; font-weight: 600; color: var(--muted); position: relative; }
+  .tabbar a[aria-current] { color: var(--primary); }
+  .tabbar .badge { position: absolute; top: 0; left: 50%; margin-left: 6px; }
+  .view-chat, body.details .view-chat { grid-template-columns: minmax(0, 1fr); }
+  body.layout-center .view-chat { width: 100%; margin: 0; height: 100%; border: 0; border-radius: 0; }
+  .details-pane, body.details .details-pane { display: none; }
+  /* Phones keep today's strip of conversations above the messages. */
+  .convs, .thread-head { display: none; }
+  .view-chat { grid-template-rows: auto auto minmax(0, 1fr); }
+  .phone-top { display: flex; align-items: center; justify-content: space-between; height: 56px; padding: 0 16px; border-bottom: 1px solid var(--border); font-weight: 700; font-size: 17px; }
+  .phone-top span { display: flex; align-items: center; gap: 8px; }
+  .strip { display: flex; align-items: center; gap: 6px; padding: 8px 10px; overflow-x: auto; border-bottom: 1px solid var(--hairline); }
+  .strip a { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px 0 6px; border-radius: 999px; font-size: 14px; font-weight: 600; color: var(--muted); white-space: nowrap; flex: none; }
+  .strip a[aria-current] { background: var(--secondary); color: var(--foreground); }
+  .strip .avatar { width: 28px; height: 28px; font-size: 10px; }
+  .strip .avatar svg { width: 15px; height: 15px; }
+  .strip .icon-btn { flex: none; margin-left: auto; }
+  .timeline { padding: 4px 10px 12px; }
+  .bubble { max-width: 88%; }
+  .system { margin-left: 0; }
+  .composer { padding: 6px 10px 10px; }
+  .jump { right: 12px; bottom: 74px; }
+  .two { grid-template-columns: minmax(0, 1fr); }
+  .lane { padding: 0 16px 32px; }
+  .toolbar { display: none !important; }
+}
+</style>
+</head>
+<body data-view="chat" data-conv="crew" class="layout-fill">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="home" viewBox="0 0 24 24"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="cal" viewBox="0 0 24 24"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/></symbol>
+    <symbol id="calok" viewBox="0 0 24 24"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/><path d="m9 16 2 2 4-4"/></symbol>
+    <symbol id="chat" viewBox="0 0 24 24"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></symbol>
+    <symbol id="users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+    <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+    <symbol id="up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></symbol>
+    <symbol id="left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+    <symbol id="right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="phone" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></symbol>
+    <symbol id="smile" viewBox="0 0 24 24"><path d="M22 11v1a10 10 0 1 1-9-10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01"/><path d="M15 9h.01"/><path d="M16 5h6"/><path d="M19 2v6"/></symbol>
+    <symbol id="reply" viewBox="0 0 24 24"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></symbol>
+    <symbol id="more" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></symbol>
+    <symbol id="horn" viewBox="0 0 24 24"><path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></symbol>
+    <symbol id="sun" viewBox="0 0 24 24"><path d="M12 2v8"/><path d="m4.93 10.93 1.41 1.41"/><path d="M2 18h2"/><path d="M20 18h2"/><path d="m19.07 10.93-1.41 1.41"/><path d="M22 22H2"/><path d="m8 6 4-4 4 4"/><path d="M16 18a4 4 0 0 0-8 0"/></symbol>
+    <symbol id="bulb" viewBox="0 0 24 24"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></symbol>
+    <symbol id="pen" viewBox="0 0 24 24"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></symbol>
+    <symbol id="x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+    <symbol id="zap" viewBox="0 0 24 24"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+    <symbol id="user" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+  </defs>
+</svg>
+
+<div class="study" role="toolbar" aria-label="Study controls (not part of the app)">
+  <strong>Study chat-pass@1</strong>
+  <span class="seg" data-set="view">
+    <button aria-pressed="true" data-v="chat">Chat</button><button aria-pressed="false" data-v="meetups">Meetups</button><button aria-pressed="false" data-v="crew">Crew</button>
+  </span>
+  <span class="sep"></span>
+  <span data-for="chat">Chat layout</span>
+  <span class="seg" data-set="layout" data-for="chat">
+    <button aria-pressed="true" data-v="fill">A · Fill the window</button><button aria-pressed="false" data-v="center">B · Centered panel</button>
+  </span>
+  <span class="seg" data-set="conv" data-for="chat">
+    <button aria-pressed="true" data-v="crew">Crew Chat</button><button aria-pressed="false" data-v="dm">Direct message</button>
+  </span>
+  <label data-for="chat"><input type="checkbox" id="details"> Details panel (option)</label>
+<input type="checkbox" id="phonelist" hidden>
+</div>
+
+<div class="app">
+  <aside class="rail">
+    <div class="brand"><span class="brand-mark">✳</span>Virtue Crew</div>
+    <nav aria-label="Primary">
+      <a href="#" data-nav="home"><svg><use href="#home"/></svg>Home</a>
+      <a href="#" data-nav="meetups"><svg><use href="#cal"/></svg>Meetups</a>
+      <a href="#" data-nav="chat" aria-current="page"><svg><use href="#chat"/></svg>Chat<span class="badge">2</span></a>
+      <a href="#" data-nav="crew"><svg><use href="#users"/></svg>Crew</a>
+      <a href="#" data-nav="free"><svg><use href="#clock"/></svg>Free Time</a>
+    </nav>
+    <div class="me"><span class="avatar t2">MC</span>Maya Chen</div>
+  </aside>
+
+  <!-- Chat -->
+  <main class="view view-chat">
+    <div class="phone-top"><span><span class="brand-mark">✳</span>Virtue Crew</span><span class="avatar sm t2">MC</span></div>
+    <nav class="strip" aria-label="Conversations">
+      <a href="#" aria-current="page"><span class="avatar crew"><svg><use href="#users"/></svg></span>Crew Chat</a>
+      <a href="#"><span class="avatar t1">JL<span class="dot"></span></span>Jordan Lee<span class="badge">1</span></a>
+      <a href="#"><span class="avatar t3">PS</span>Priya Shah<span class="badge">1</span></a>
+      <a href="#"><span class="avatar t4">AR</span>Alex Rivera</a>
+      <button class="icon-btn tonal" aria-label="New Message"><svg><use href="#pen"/></svg></button>
+    </nav>
+    <section class="convs" aria-label="Conversations">
+      <div class="convs-head"><h1>Chat</h1><button class="icon-btn tonal" aria-label="New Message" title="New Message"><svg><use href="#pen"/></svg></button></div>
+      <nav class="conv-list">
+        <a class="conv" href="#" data-conv="crew" aria-current="page">
+          <span class="avatar crew"><svg><use href="#users"/></svg></span>
+          <span><span class="name">Crew Chat</span><span class="preview">Priya: Yes please, same place?</span></span>
+          <span class="meta"><time>9:45 AM</time></span>
+        </a>
+        <a class="conv" href="#">
+          <span class="avatar crew"><svg><use href="#horn"/></svg></span>
+          <span><span class="name">Announcements</span><span class="preview">New release: Virtue Crew 2.0</span></span>
+          <span class="meta"><time>Dec 23</time></span>
+        </a>
+        <div class="conv-label">Direct Messages</div>
+        <a class="conv unread" href="#" data-conv="dm">
+          <span class="avatar t1">JL<span class="dot" title="Free to call now"></span></span>
+          <span><span class="name">Jordan Lee</span><span class="preview">Here is the trail map I mentioned</span></span>
+          <span class="meta"><time>9:41 AM</time><span class="badge">1</span></span>
+        </a>
+        <a class="conv unread" href="#">
+          <span class="avatar t3">PS</span>
+          <span><span class="name">Priya Shah</span><span class="preview">Good to see you on Sunday!</span></span>
+          <span class="meta"><time>8:12 AM</time><span class="badge">1</span></span>
+        </a>
+        <a class="conv" href="#">
+          <span class="avatar t4">AR</span>
+          <span><span class="name">Alex Rivera</span><span class="preview">You: Saturday morning works. 8?</span></span>
+          <span class="meta"><time>Yesterday</time></span>
+        </a>
+        <a class="conv" href="#">
+          <span class="avatar t5">SB</span>
+          <span><span class="name">Sam Brooks</span><span class="preview">Shared a meetup</span></span>
+          <span class="meta"><time>Dec 19</time></span>
+        </a>
+        <a class="conv" href="#">
+          <span class="avatar">CD</span>
+          <span><span class="name">Cameron Diaz</span><span class="preview">See you Saturday</span></span>
+          <span class="meta"><time>Dec 15</time></span>
+        </a>
+      </nav>
+    </section>
+
+    <!-- Crew Chat -->
+    <section class="thread thread-crew" aria-label="Crew Chat">
+      <header class="thread-head">
+        <button class="icon-btn back" aria-label="Back to conversations"><svg><use href="#left"/></svg></button>
+        <span class="avatar crew"><svg><use href="#users"/></svg></span>
+        <div><div class="title">Crew Chat</div><div class="sub">20 members · 1 free to call now</div></div>
+        <div class="actions"><button class="icon-btn" aria-label="See the crew" title="See the crew"><svg><use href="#users"/></svg></button></div>
+      </header>
+      <div class="notice">Want a heads-up when someone messages you? <a href="#">Notification settings</a><button class="icon-btn" aria-label="Dismiss"><svg><use href="#x"/></svg></button></div>
+      <div class="timeline"><div class="col">
+        <div class="day">Yesterday</div>
+        <div class="group">
+          <div class="who"><b>Alex Rivera</b><time>6:02 PM</time></div>
+          <span class="avatar t4">AR</span>
+          <div class="bubbles">
+            <div class="bubble tail">Running the planning workshop tomorrow if anyone wants to join. We are sorting out the spring meetups, so bring ideas.</div>
+            <div class="card meetup-card">
+              <div class="row"><div class="dateblock"><small>DEC</small>25</div><div><div class="t">Planning Workshop</div><div class="s">Fri · 6:00 PM · Video call</div></div></div>
+              <div class="rsvp"><button aria-pressed="true">✓ Yes</button><button aria-pressed="false">Maybe</button><button aria-pressed="false">No</button></div>
+            </div>
+          </div>
+          <div class="reactions"><span class="reaction mine">🙏 3</span><span class="reaction">❤️ 1</span></div>
+        </div>
+        <div class="group own">
+          <div class="bubbles">
+            <div class="bubble">Count me in.</div>
+            <div class="bubble">I will bring the sticky notes.</div>
+          </div>
+          <time class="stamp">6:10 PM</time>
+        </div>
+        <div class="group">
+          <div class="who"><b>Sam Brooks</b><time>9:38 PM</time></div>
+          <span class="avatar t5">SB</span>
+          <div class="bubbles">
+            <div class="bubble hovered">Thanks for last night, everyone. Needed that.
+              <div class="toolbar" aria-label="Message actions"><button aria-label="Add reaction"><svg><use href="#smile"/></svg></button><button aria-label="Reply"><svg><use href="#reply"/></svg></button><button aria-label="More"><svg><use href="#more"/></svg></button></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="day">Today</div>
+        <div class="system">
+          <article class="roundup">
+            <header><svg><use href="#sun"/></svg>Thursday, December 24<span>Times in Pacific</span></header>
+            <h3>Happening Today</h3>
+            <ul><li><a href="#"><span class="when">6:00 PM</span><span class="what">Thursday Coffee<small><span class="ok">Confirmed</span> · Video call · Jordan</small></span><svg><use href="#right"/></svg></a></li></ul>
+            <h3>Upcoming</h3>
+            <ul>
+              <li><a href="#"><span class="when">Tomorrow<small>Dec 25</small></span><span class="what">Planning Workshop<small><span class="ok">Confirmed</span> · 6:00 PM · Video call</small></span><svg><use href="#right"/></svg></a></li>
+              <li><a href="#"><span class="when">Sun<small>Dec 27</small></span><span class="what">Board Game Afternoon<small><span class="maybe">Proposed</span> · 6:00 PM · Video call</small></span><svg><use href="#right"/></svg></a></li>
+            </ul>
+            <footer><span>Morning roundup · 8:00 AM</span><a href="#">Explore meetups →</a></footer>
+          </article>
+        </div>
+        <div class="event"><svg><use href="#calok"/></svg><span><a href="#">Jordan</a> is attending <a href="#">Thursday Coffee</a></span></div>
+        <div class="group">
+          <div class="who"><b>Jordan Lee</b><time>9:31 AM</time></div>
+          <span class="avatar t1">JL</span>
+          <div class="bubbles">
+            <div class="bubble">Morning all</div>
+            <div class="bubble">Anyone up for a walk before Thursday Coffee?</div>
+          </div>
+        </div>
+        <div class="group own">
+          <div class="bubbles"><div class="bubble">I can do 5:15 at the usual place.</div></div>
+          <div class="reactions"><span class="reaction">👍 2</span></div>
+          <time class="stamp">9:36 AM</time>
+        </div>
+        <div class="unread-line">New Messages</div>
+        <div class="group">
+          <div class="who"><b>Priya Shah</b><time>9:45 AM</time></div>
+          <span class="avatar t3">PS</span>
+          <div class="bubbles">
+            <div class="bubble mention"><span class="quote"><b>Maya Chen</b><span>I can do 5:15 at the usual place.</span></span>Yes please, same place? <span class="at">@Maya</span> can you grab a table?</div>
+          </div>
+        </div>
+      </div></div>
+      <form class="composer"><div class="col">
+        <div class="field"><button type="button" class="plus" aria-label="Add a photo, poll or meetup"><svg><use href="#plus"/></svg></button><div class="editor">Message the crew</div></div>
+        <button type="button" class="send" aria-label="Send"><svg><use href="#up"/></svg></button>
+      </div></form>
+    </section>
+
+    <!-- Direct message -->
+    <section class="thread thread-dm" aria-label="Jordan Lee">
+      <header class="thread-head">
+        <button class="icon-btn back" aria-label="Back to conversations"><svg><use href="#left"/></svg></button>
+        <span class="avatar t1">JL<span class="dot"></span></span>
+        <div><div class="title">Jordan Lee</div><div class="sub free">Free to call now</div></div>
+        <div class="actions"><button class="icon-btn call" aria-label="Call Jordan" title="Call Jordan"><svg><use href="#phone"/></svg></button><button class="icon-btn" aria-label="View profile" title="View profile"><svg><use href="#user"/></svg></button></div>
+      </header>
+      <div class="timeline"><div class="col">
+        <div class="day">Tuesday, Dec 22</div>
+        <div class="group own"><div class="bubbles"><div class="bubble">How did the move go? Still on for tonight?</div></div><time class="stamp">4:12 PM</time></div>
+        <div class="group"><span class="avatar t1">JL</span><div class="bubbles"><div class="bubble">All done, just boxes everywhere now.</div><div class="bubble">And yes, tonight works. 7?</div></div></div>
+        <div class="group own"><div class="bubbles"><div class="bubble">7 it is 🙌</div></div><time class="stamp">4:20 PM</time></div>
+        <div class="day">Today</div>
+        <div class="unread-line">New Messages</div>
+        <div class="group"><div class="who"><time>9:41 AM</time></div><span class="avatar t1">JL</span><div class="bubbles"><div class="bubble">Here is the trail map I mentioned, let me know if it opens.</div><div class="bubble"><a href="#" style="text-decoration:underline;text-underline-offset:3px">example.com/trail-map</a></div></div></div>
+      </div></div>
+      <button class="jump" aria-label="Jump to bottom, 1 new message"><svg><use href="#down"/></svg><span class="badge">1</span></button>
+      <form class="composer"><div class="col">
+        <div class="field"><button type="button" class="plus" aria-label="Add a photo or meetup"><svg><use href="#plus"/></svg></button><div class="editor">Message Jordan Lee</div></div>
+        <button type="button" class="send" aria-label="Send"><svg><use href="#up"/></svg></button>
+      </div></form>
+    </section>
+
+    <aside class="details-pane" aria-label="Details (option)">
+      <div class="details-crew">
+        <h2 class="free">Free to Call Now</h2>
+        <div class="mini"><span class="avatar t1">JL<span class="dot"></span></span><div><div class="t">Jordan Lee</div><div class="s">Available to call</div></div><button class="icon-btn call" aria-label="Call Jordan"><svg><use href="#phone"/></svg></button></div>
+        <h2>Up Next</h2>
+        <div class="mini"><div class="dateblock"><small>DEC</small>24</div><div><div class="t">Thursday Coffee</div><div class="s">Today · 6:00 PM · You're going</div></div></div>
+        <div class="mini"><div class="dateblock"><small>DEC</small>25</div><div><div class="t">Planning Workshop</div><div class="s">Tomorrow · 6:00 PM · You're going</div></div></div>
+        <h2>In This Chat</h2>
+        <div class="mini"><span class="avatar sm t3">PS</span><span class="avatar sm t4" style="margin-left:-14px">AR</span><span class="avatar sm t5" style="margin-left:-14px">SB</span><div><div class="t">20 members</div><div class="s">See the crew</div></div></div>
+      </div>
+      <div class="details-dm">
+        <div class="profile-card"><span class="avatar lg t1">JL<span class="dot"></span></span><div class="t">Jordan Lee</div><div class="s">Free to call now</div>
+          <p>Night-shift nurse, early riser on weekends. Always up for coffee or a walk.</p>
+          <div class="pair"><button class="btn primary"><svg><use href="#phone"/></svg>Call</button><button class="btn"><svg><use href="#user"/></svg>Profile</button></div>
+        </div>
+        <h2>Meetups Together</h2>
+        <div class="mini"><div class="dateblock"><small>DEC</small>24</div><div><div class="t">Thursday Coffee</div><div class="s">Today · 6:00 PM</div></div></div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Meetups, wide -->
+  <main class="view view-meetups page"><div class="lane">
+    <div class="intro"><div><h1>Meetups</h1><p>Plan something ahead, or see who's free today.</p></div><button class="btn primary" style="min-height:44px"><svg><use href="#plus"/></svg>Plan a Meetup</button></div>
+    <div class="tabs"><a href="#" aria-current="page">Meetups</a><a href="#">Activity Ideas</a></div>
+    <div class="two">
+      <div>
+        <div class="chips"><button class="chip" aria-pressed="true">All</button><button class="chip">Reply Needed <b>2</b></button><button class="chip">Going <b>0</b></button></div>
+        <div class="sect">This Week</div>
+        <div class="panel"><div class="mrow"><div class="dateblock"><small>DEC</small>29</div><div><div class="t">Tuesday Coffee</div><div class="s">Tue · Time to come</div></div><span class="status">Finding a time</span></div></div>
+        <div class="sect">Later</div>
+        <div class="panel">
+          <div class="mrow"><div class="dateblock"><small>DEC</small>31</div><div><div class="t">Planning Workshop</div><div class="s">Thu · Time to come</div></div><span class="status">Finding a time</span></div>
+          <div class="mrow"><div class="dateblock"><small>JAN</small>1</div><div><div class="t">Crew Dinner</div><div class="s">Fri · Time to come</div></div><span class="status warm">Pick a time</span></div>
+          <div class="mrow"><div class="dateblock"><small>JAN</small>2</div><div><div class="t">Coffee and a Walk</div><div class="s">Sat · 10:00 AM</div></div><span class="status warm">Reply needed</span></div>
+          <div class="mrow"><div class="dateblock"><small>JAN</small>3</div><div><div class="t">Board Game Afternoon</div><div class="s">Sun · 1:00 PM</div></div><span class="status warm">Reply needed</span></div>
+        </div>
+      </div>
+      <aside class="side">
+        <div class="panel"><h2>Anyone Free?</h2><p>Ask the crew who's around today.</p><button class="btn"><svg><use href="#zap"/></svg>Send a Quick Invite</button></div>
+        <div class="panel link"><h2 style="margin:0">Crew Chat</h2><a href="#">2 unread messages</a></div>
+        <div class="panel" style="border-left:3px solid rgb(233 164 95 / .7)"><p>You can install <b style="color:var(--foreground)">Virtue Crew</b> on your device.</p></div>
+      </aside>
+    </div>
+    <p class="note">Wide screens only (1024px and up): the three full-width bars under the list move into a side column, as Home already does. Phones keep today's single column.</p>
+  </div></main>
+
+  <!-- Crew, wide -->
+  <main class="view view-crew page"><div class="lane">
+    <div class="intro"><div><h1>Crew</h1><p>A familiar name when you feel like calling someone.</p></div></div>
+    <div class="tabs"><a href="#" aria-current="page">The Crew</a><a href="#">My Reminders</a></div>
+    <div class="toolbar-row"><div class="search"><svg><use href="#search"/></svg>Search the Crew</div><div class="chips"><button class="chip" aria-pressed="true">Everyone · 20</button><button class="chip">Free to Call <b>1</b></button></div></div>
+    <div class="sect free">• Free to Call Now</div>
+    <div class="free-strip">
+      <div class="person"><span class="avatar t1">JL<span class="dot"></span></span><div><div class="t">Jordan Lee</div><div class="s free">Available to call</div></div><div class="end"><button class="icon-btn call" aria-label="Call"><svg><use href="#phone"/></svg></button><button class="icon-btn tonal" aria-label="Message"><svg><use href="#chat"/></svg></button></div></div>
+    </div>
+    <div class="sect">Everyone</div>
+    <div class="panel"><div class="people" id="people"></div></div>
+    <p class="note">Wide screens only: the member list flows into columns, so 20 people fit on one screen without scrolling, and search sits beside the filters. Phones keep today's single list.</p>
+  </div></main>
+
+  <nav class="tabbar" aria-label="Primary">
+    <a href="#"><svg><use href="#home"/></svg>Home</a><a href="#" data-nav="meetups"><svg><use href="#cal"/></svg>Meetups</a><a href="#" data-nav="chat" aria-current="page"><svg><use href="#chat"/></svg>Chat<span class="badge">2</span></a><a href="#" data-nav="crew"><svg><use href="#users"/></svg>Crew</a><a href="#"><svg><use href="#clock"/></svg>Free Time</a>
+  </nav>
+</div>
+
+
+<script>
+const body = document.body;
+const params = new URLSearchParams(location.search);
+const people = ['Alex Rivera','Avery Reed','Cameron Diaz','Casey Nguyen','Devon Ellis','Drew Patel','Dana Hart','Jamie Cruz','Maya Chen','Morgan Bell','Priya Shah','Quinn Baker','Reese Young','Riley Park','Robin Scott','Rowan Kim','Sam Brooks','Skyler Moore','Taylor Fox'];
+document.getElementById('people').innerHTML = people.map((name, index) => {
+  const initials = name.split(' ').map(part => part[0]).join('');
+  const you = name === 'Maya Chen';
+  return `<div class="person"><span class="avatar t${index % 5 + 1}">${initials}</span><div><div class="t">${name}${you ? ' <span class="s">You</span>' : ''}</div></div>${you ? '' : '<div class="end"><button class="icon-btn tonal" aria-label="Message ' + name + '"><svg><use href="#chat"/></svg></button></div>'}</div>`;
+}).join('');
+
+function setView(view) {
+  body.dataset.view = view;
+  document.querySelectorAll('[data-set="view"] button').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.v === view)));
+  document.querySelectorAll('[data-nav]').forEach(link => link.dataset.nav === view ? link.setAttribute('aria-current', 'page') : link.removeAttribute('aria-current'));
+  document.querySelectorAll('[data-for="chat"]').forEach(node => { node.style.display = view === 'chat' ? '' : 'none'; });
+}
+function setConv(conv) {
+  body.dataset.conv = conv;
+  document.querySelectorAll('[data-set="conv"] button').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.v === conv)));
+  document.querySelectorAll('.conv').forEach(link => link.dataset.conv === conv ? link.setAttribute('aria-current', 'page') : link.removeAttribute('aria-current'));
+  body.classList.remove('phone-list');
+  document.getElementById('phonelist').checked = false;
+}
+function setLayout(layout) {
+  body.classList.toggle('layout-center', layout === 'center');
+  body.classList.toggle('layout-fill', layout !== 'center');
+  document.querySelectorAll('[data-set="layout"] button').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.v === layout)));
+}
+document.querySelector('.study').addEventListener('click', event => {
+  const button = event.target.closest('.seg button');
+  if (!button) return;
+  const set = button.parentElement.dataset.set;
+  if (set === 'view') setView(button.dataset.v);
+  if (set === 'layout') setLayout(button.dataset.v);
+  if (set === 'conv') setConv(button.dataset.v);
+});
+document.getElementById('details').addEventListener('change', event => body.classList.toggle('details', event.target.checked));
+document.getElementById('phonelist').addEventListener('change', event => body.classList.toggle('phone-list', event.target.checked));
+document.querySelectorAll('[data-nav]').forEach(link => link.addEventListener('click', event => { event.preventDefault(); if (['chat', 'meetups', 'crew'].includes(link.dataset.nav)) setView(link.dataset.nav); }));
+document.querySelectorAll('.conv[data-conv]').forEach(link => link.addEventListener('click', event => { event.preventDefault(); setConv(link.dataset.conv); }));
+document.querySelectorAll('.back').forEach(button => button.addEventListener('click', () => { body.classList.add('phone-list'); document.getElementById('phonelist').checked = true; }));
+
+if (params.get('view')) setView(params.get('view')); else setView('chat');
+if (params.get('conv')) setConv(params.get('conv'));
+if (params.get('layout')) setLayout(params.get('layout'));
+if (params.get('details')) { body.classList.add('details'); document.getElementById('details').checked = true; }
+if (params.get('list')) { body.classList.add('phone-list'); document.getElementById('phonelist').checked = true; }
+</script>
+</body>
+</html>
