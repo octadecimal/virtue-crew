@@ -5,6 +5,7 @@ import { Check, ChevronRight, Eye, EyeOff, LoaderCircle, X } from 'lucide-react'
 import { forwardRef, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type FocusEvent, type ReactNode, type RefObject } from 'react';
 import { Link, type To } from 'react-router-dom';
 import { version } from '../../package.json';
+import mark from '../assets/virtue-crew-mark.svg';
 import { useAction } from './api';
 import { isAndroid, nativeResume, urls } from './native';
 import { localTimestamp, relativeTime } from './time';
@@ -15,7 +16,7 @@ export const openDialogs = 'dialog[open], :is([role="dialog"], [role="alertdialo
 export const automaticDialogBlockers = `${openDialogs}, ${formEditing}`;
 
 export function Brand({ to }: { to?: To }) {
-  const name = <><span className="brand-mark" aria-hidden="true">✳</span>Virtue Crew</>;
+  const name = <><img src={mark} alt="" className="brand-mark" />Virtue Crew</>;
   return to ? <Link to={to} className="brand">{name}</Link> : <div className="brand">{name}</div>;
 }
 

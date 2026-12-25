@@ -101,7 +101,7 @@ test('the notification worker displays and opens only the signed-in account’s 
   }
 });
 
-test('the notification badge is a transparent monochrome 96px starburst', async () => {
+test('the notification badge is a transparent monochrome 96px mark', async () => {
   const { data, info } = await sharp(fileURLToPath(new URL('../public/icons/virtue-crew-badge-96.png', import.meta.url)))
     .ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   assert.equal(info.width, 96);
