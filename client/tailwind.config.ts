@@ -2,6 +2,8 @@ import type { Config } from 'tailwindcss';
 
 export default {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
+  // avatar-tint.ts builds these names, so the scan of the source cannot find them.
+  safelist: ['avatar-tint-1', 'avatar-tint-2', 'avatar-tint-3', 'avatar-tint-4', 'avatar-tint-5'],
   theme: {
     extend: {
       colors: {
