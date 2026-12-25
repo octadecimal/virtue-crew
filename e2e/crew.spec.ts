@@ -5042,13 +5042,17 @@ app('names and meetup replies in Chat keep finger-sized targets beside reactions
 
   // A press on the text still opens the actions, and a tap just above the name opens the profile.
   const text = row(afterBubble).getByText('After a message', { exact: true });
-  await text.scrollIntoViewIfNeeded();
   const actions = page.getByRole('dialog', { name: 'Message Actions' });
-  const point = await boundingBox(text);
   const session = await phone.newCDPSession(page);
   // Chromium hands a wide finger's press to the nearest button, which here is the name.
-  for (const down of [3, point.height / 2]) {
-    await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: point.x + 10, y: point.y + down, radiusX: 20, radiusY: 20 }] });
+  for (const share of [0.1, 0.5]) {
+    // A scroll ends a press and hold, and the page hears of one a frame later.
+    await text.evaluate(node => {
+      node.scrollIntoView({ block: 'center' });
+      return new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+    });
+    const point = await boundingBox(text);
+    await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: point.x + 10, y: point.y + point.height * share, radiusX: 20, radiusY: 20 }] });
     await expect(actions).toBeVisible();
     await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await expect(actions).toBeVisible();
