@@ -2831,6 +2831,8 @@ app('Meetups History reports a failed active quick invite request and retries it
   const retry = page.getByRole('button', { name: 'Try again' });
   await expect(alert).toHaveText('Could not load quick invites');
   await expect(titles).toHaveText(['Invite 1', 'Invite 2']);
+  // Requests made at startup could otherwise succeed first and remove the button.
+  await page.waitForLoadState('networkidle');
   activeFails = false;
   const refetched = Promise.all(['', '/history'].map(path => page.waitForResponse(origin + '/api/spontaneous' + path)));
   await retry.click();
@@ -2845,6 +2847,7 @@ app('Meetups History reports a failed active quick invite request and retries it
   await expect(alert).toHaveText('Could not load quick invites');
   await expect(retry).toHaveCount(1);
   await expect(page.getByText('No past meetups yet.')).toHaveCount(0);
+  await page.waitForLoadState('networkidle');
   activeFails = historyFails = false;
   await retry.click();
   await expect(alert).toHaveCount(0);
