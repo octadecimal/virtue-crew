@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { activityIdeasPath } from './activity-ideas';
+import { activityIdeasPath, meetupHistoryPath } from './activity-ideas';
 import { myRemindersPath } from './connection-reminders';
 
 function HelpLink({ to, children }: { to: string; children: ReactNode }) {
@@ -59,6 +59,10 @@ export const topics: { id: string; title: string; questions: [id: string, questi
       ['join-virtual-meetup', 'How do I join a virtual meetup?', <>
         Sign in and open the confirmed virtual meetup from <HelpLink to="/meetups">Meetups</HelpLink>, then select <strong>Join video call</strong>. The call opens 15 minutes before the start
         and stays open until one hour after the scheduled end. Your calendar entry links back to the meetup page.
+      </>],
+      ['past-meetups', 'Where can I find past meetups?', <>
+        <HelpLink to="/meetups">Meetups</HelpLink> shows the three most recent under <strong>Meetup History</strong>.
+        Open the <HelpLink to={meetupHistoryPath}>History</HelpLink> tab to see them all, and select <strong>Show more</strong> for older ones.
       </>],
     ],
   },

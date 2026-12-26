@@ -9,12 +9,14 @@ import { shortDate } from './time';
 import { Button, ConfirmAction, Field, Intro, Loading, RequestError } from './ui';
 
 export const activityIdeasPath = '/meetups/ideas';
+export const meetupHistoryPath = '/meetups/history';
 const apiPath = '/activity-ideas';
 
-export function MeetupSections({ ideas }: { ideas?: boolean }) {
+export function MeetupSections({ current = 'meetups' }: { current?: 'meetups' | 'history' | 'ideas' }) {
   return <nav className="subnav section-tabs" aria-label="Meetup sections">
-    <Link to="/meetups" aria-current={!ideas ? 'page' : undefined}>Meetups</Link>
-    <Link to={activityIdeasPath} aria-current={ideas ? 'page' : undefined}>Activity Ideas</Link>
+    <Link to="/meetups" aria-current={current === 'meetups' ? 'page' : undefined}>Meetups</Link>
+    <Link to={meetupHistoryPath} aria-current={current === 'history' ? 'page' : undefined}>History</Link>
+    <Link to={activityIdeasPath} aria-current={current === 'ideas' ? 'page' : undefined}>Activity Ideas</Link>
   </nav>;
 }
 
@@ -54,7 +56,7 @@ export function ActivityIdeas() {
   const visible = data?.filter(idea => (idea.state !== 'open') === closed);
   return <>
     <Intro title="Meetups" summary="Make a plan, or start with an idea." />
-    <MeetupSections ideas />
+    <MeetupSections current="ideas" />
     <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
       <h2>Activity Ideas</h2>
       <Link to={activityIdeasPath + '/new'} className="button primary">Suggest an Activity</Link>

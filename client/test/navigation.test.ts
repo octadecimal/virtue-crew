@@ -8,6 +8,7 @@ const from = (path: string) => signInDestination(new URLSearchParams({ next: pat
 test('sign-in restores local protected destinations with search and fragment', () => {
   assert.equal(from('/meetups/42?view=day#suggestions'), '/meetups/42?view=day#suggestions');
   assert.equal(from('/meetups'), '/meetups');
+  assert.equal(from('/meetups/history'), '/meetups/history');
   assert.equal(from('/meetups/anyone-free/12'), '/meetups/anyone-free/12');
   assert.equal(from('/meetups/anyone-free/new'), '/meetups/anyone-free/new');
   assert.equal(from('/meetups/anyone-free/01'), '/profile#about');
@@ -36,7 +37,7 @@ test('sign-in restores local protected destinations with search and fragment', (
 });
 
 test('sign-in falls back to the member’s landing page for external references and public routes', () => {
-  for (const path of ['/', '//', '//outside.example/crew', 'https://outside.example/crew', '/\\outside.example/crew', '/login', '/join/x', '/reset/x', '/chat/dm/0', '/chat/dm/word']) {
+  for (const path of ['/', '//', '//outside.example/crew', 'https://outside.example/crew', '/\\outside.example/crew', '/login', '/join/x', '/reset/x', '/chat/dm/0', '/chat/dm/word', '/meetups/history/1']) {
     assert.equal(from(path), '/profile#about');
   }
   assert.equal(signInDestination(new URLSearchParams(), freshMember), '/profile#about');

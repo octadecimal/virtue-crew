@@ -23,7 +23,7 @@ import { Help } from './help';
 import { Home } from './home';
 import { Expenses } from './expenses';
 import { MemberReminder } from './member-reminder';
-import { Meetup, Meetups, NewMeetup } from './meetups';
+import { Meetup, MeetupHistory, Meetups, NewMeetup } from './meetups';
 import type { MeetupDrafts } from './meetup-plan';
 import { NewSpontaneous, Spontaneous } from './spontaneous';
 import { ActivityIdeaDetail, ActivityIdeas, SuggestActivity } from './activity-ideas';
@@ -52,7 +52,7 @@ const navigation = [
   { section: 'crew', path: '/crew', label: 'Crew', Icon: UsersRound },
   { section: 'free-time', path: '/free-time', label: 'Free Time', Icon: Clock },
 ];
-const widePages = ['', '/meetups', '/meetups/ideas', '/crew', '/crew/my-reminders'];
+const widePages = ['', '/meetups', '/meetups/history', '/meetups/ideas', '/crew', '/crew/my-reminders'];
 
 function App() {
   const { search, hash } = useLocation();
@@ -124,6 +124,7 @@ function App() {
       <Route element={<Protected member={member} setMember={setMember} api={api} />}>
         <Route index element={<Home key={member?.id} />} />
         <Route path="/meetups" element={<Meetups />} />
+        <Route path="/meetups/history" element={<MeetupHistory />} />
         <Route path="/meetups/ideas" element={<ActivityIdeas />} />
         <Route path="/meetups/ideas/new" element={<SuggestActivity />} />
         <Route path="/meetups/ideas/:id" element={<ActivityIdeaDetail />} />
