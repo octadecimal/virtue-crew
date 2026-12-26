@@ -2766,6 +2766,91 @@ app('Meetups keeps three past items and puts the rest on a History tab in batche
   await expect(past.getByRole('listitem')).toHaveCount(20);
 });
 
+const archivedInvites = (now: number, count: number) => Array.from({ length: count }, (_, index) => ({
+  id: index + 1, status: 'expired', title: `Invite ${index + 1}`, startsAt: now - (index + 1) * 86_400_000, meetupType: 'inPerson',
+}));
+
+app('Meetups History keeps its heading and revealed rows while quick invites refetch', async ({ app, page }) => {
+  const { origin } = app;
+  await expect(await page.request.post(origin + '/api/auth/login', { data: { username, password } })).toBeOK();
+  const invites = archivedInvites(Date.now(), 25);
+  let held: Promise<void> | undefined;
+  await page.route(/\/api\/meetups$/, route => route.fulfill({ json: [] }));
+  await page.route('**/api/spontaneous/history', async route => {
+    await held;
+    await route.fulfill({ json: invites });
+  });
+  await page.goto(origin + '/meetups/history');
+  const region = page.getByRole('region', { name: 'Meetup History', exact: true });
+  const rows = page.getByRole('main').getByRole('listitem');
+  const heading = page.getByRole('heading', { name: 'Meetup History', exact: true });
+  await expect(rows).toHaveCount(20);
+  await page.getByRole('button', { name: 'Show more', exact: true }).click();
+  await expect(rows).toHaveCount(25);
+  await page.waitForLoadState('networkidle');
+  // Measured from the top of the page, since losing the rows also scrolls it.
+  const headingBox = async () => { await page.evaluate(() => scrollTo(0, 0)); return boundingBox(heading); };
+  const before = await headingBox();
+
+  // Posting a quick invite makes every open page drop its invite rows until it has fetched them again.
+  const release = Promise.withResolvers<void>();
+  held = release.promise;
+  await expect(await page.request.post(origin + '/api/spontaneous', {
+    data: { clientId: 'history-refetch', title: 'Coffee now', startsAt: Date.now() + 3_600_000 },
+  })).toBeOK();
+  await expect(rows).toHaveCount(0);
+  await expect(region).toBeVisible();
+  await expect(heading.locator('svg')).toBeVisible();
+  expect(await headingBox()).toEqual(before);
+  await expect(page.getByText('No past meetups yet.')).toHaveCount(0);
+  release.resolve();
+  held = undefined;
+  await expect(rows).toHaveCount(25);
+  await expect(heading.locator('svg')).toHaveCount(0);
+});
+
+app('Meetups History reports a failed active quick invite request and retries it', async ({ app, page }) => {
+  const { origin } = app;
+  await expect(await page.request.post(origin + '/api/auth/login', { data: { username, password } })).toBeOK();
+  const now = Date.now();
+  await page.clock.install({ time: now });
+  const soon = { id: 100, title: 'Ending soon', startsAt: now + 3_600_000, meetupType: 'inPerson' };
+  const invites = archivedInvites(now, 2);
+  let activeFails = true;
+  let historyFails = false;
+  let ended = false;
+  const failed = { status: 500, json: { message: 'Could not load quick invites' } };
+  await page.route(/\/api\/meetups$/, route => route.fulfill({ json: [] }));
+  await page.route('**/api/spontaneous', route => route.fulfill(activeFails ? failed
+    : { json: ended ? [] : [{ ...soon, status: 'active', expiresAt: soon.startsAt }] }));
+  await page.route('**/api/spontaneous/history', route => route.fulfill(historyFails ? failed
+    : { json: ended ? [{ ...soon, status: 'expired' }, ...invites] : invites }));
+  await page.goto(origin + '/meetups/history');
+  const titles = page.getByRole('main').getByRole('listitem').locator('strong');
+  const alert = page.getByRole('alert');
+  const retry = page.getByRole('button', { name: 'Try again' });
+  await expect(alert).toHaveText('Could not load quick invites');
+  await expect(titles).toHaveText(['Invite 1', 'Invite 2']);
+  activeFails = false;
+  const refetched = Promise.all(['', '/history'].map(path => page.waitForResponse(origin + '/api/spontaneous' + path)));
+  await retry.click();
+  await refetched;
+  await expect(alert).toHaveCount(0);
+  ended = true;
+  await page.clock.fastForward(2 * 3_600_000);
+  await expect(titles).toHaveText(['Ending soon', 'Invite 1', 'Invite 2']);
+
+  activeFails = historyFails = true;
+  await page.reload();
+  await expect(alert).toHaveText('Could not load quick invites');
+  await expect(retry).toHaveCount(1);
+  await expect(page.getByText('No past meetups yet.')).toHaveCount(0);
+  activeFails = historyFails = false;
+  await retry.click();
+  await expect(alert).toHaveCount(0);
+  await expect(titles).toHaveText(['Ending soon', 'Invite 1', 'Invite 2']);
+});
+
 app('Meetups says when no meetup needs a reply', async ({ app, page }) => {
   await page.clock.setFixedTime(new Date('2026-12-05T07:30:00Z'));
   const { origin } = app;

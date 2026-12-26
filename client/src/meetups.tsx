@@ -375,7 +375,9 @@ export function MeetupHistory() {
   useMeetupEvents(meetups.refresh, member.id);
   const invites = useQuickInviteHistory(api, chat, true);
   // An invite that reaches its time while the page is open belongs here.
-  useActiveQuickInvites(api, chat, true, invites.refresh);
+  const active = useActiveQuickInvites(api, chat, true, invites.refresh);
+  // Without the active invites nothing times that, so their failure shows too.
+  const inviteError = invites.error || active.error;
   const now = useMeetupNow(meetups.data);
   const replies = useHookstate<Record<number, ActionStatus | undefined>>({});
   const replyFocus: ReplyFocus = useRef(null);
@@ -384,7 +386,7 @@ export function MeetupHistory() {
   const [loaded, setLoaded] = useState(false);
   if (settled && !loaded) setLoaded(true);
   const { history, past } = pastMeetups(meetups.data ?? [], now);
-  const empty = meetups.data && invites.data && !meetups.error && !past.length && !invites.data.length;
+  const empty = meetups.data && invites.data && !meetups.error && !inviteError && !past.length && !invites.data.length;
 
   return <>
     <Intro title="Meetups" summary="Look back at what the crew has done." />
@@ -392,12 +394,15 @@ export function MeetupHistory() {
     <div className="meetup-columns">
       <div className="min-w-0">
         {meetups.error && <RequestError onRetry={meetups.refresh} pending={meetups.refreshing}>{meetups.error}</RequestError>}
-        {invites.error && <RequestError onRetry={invites.refresh} pending={invites.refreshing}>{invites.error}</RequestError>}
+        {inviteError && <RequestError pending={invites.refreshing || active.refreshing}
+          onRetry={() => { active.refresh(); invites.refresh(); }}>{inviteError}</RequestError>}
         {!loaded && !settled && <Loading />}
         {empty && <p className="hint">No past meetups yet.</p>}
         {(loaded || settled) && <MeetupGroup title="Meetup History" heading="h2" paging="batches" meetups={oneDatePerSeries(past)}
           history={history} completedInvites={invites.data ?? []} resource={meetups} memberId={member.id} now={now}
-          replies={replies} replyFocus={replyFocus} grouped />}
+          replies={replies} replyFocus={replyFocus} grouped
+          // Invite rows stay hidden while refetched; the heading and the revealed count stay.
+          keep={invites.invalidated} busy={invites.invalidated && !invites.error} />}
       </div>
     </div>
   </>;
@@ -473,7 +478,7 @@ function AnyoneFreeRow({ wide }: { wide: boolean }) {
   </Link>;
 }
 
-function MeetupGroup({ title, meetups, resource, memberId, proposedId, history, completedInvites = [], replies, replyFocus, now, grouped, onRetainDate, collapse = false, projections = [], onMaterialized, reply = false, onReply, paging, heading: Heading = 'h3' }: {
+function MeetupGroup({ title, meetups, resource, memberId, proposedId, history, completedInvites = [], replies, replyFocus, now, grouped, onRetainDate, collapse = false, projections = [], onMaterialized, reply = false, onReply, paging, heading: Heading = 'h3', keep = false, busy = false }: {
   title: string; meetups: MeetupSummary[]; resource: MeetupResource; memberId: number; now: number;
   proposedId?: number; history?: Map<number, HistoryStatus>; completedInvites?: ArchivedInvitation[];
   replies: State<Record<number, ActionStatus | undefined>>; replyFocus: ReplyFocus;
@@ -482,12 +487,14 @@ function MeetupGroup({ title, meetups, resource, memberId, proposedId, history, 
   reply?: boolean; onReply?: (meetupId: number) => void;
   // A preview links to the rest of history; batches reveal it in place.
   paging?: 'preview' | 'batches'; heading?: 'h2' | 'h3';
+  // Stays on the page with no rows, and shows that more are on the way.
+  keep?: boolean; busy?: boolean;
 }) {
   const id = useId();
   const list = useId();
   const [expanded, setExpanded] = useState(false);
   const [revealed, setRevealed] = useState(historyBatch);
-  if (!meetups.length && !projections.length && !completedInvites.length) return null;
+  if (!keep && !meetups.length && !projections.length && !completedInvites.length) return null;
   // Upcoming meetups arrive in date order. History and series dates are sorted here.
   const rows = meetups.map(meetup => ({
     time: history ? meetupTime(meetup) : collapse ? -meetupTime(meetup) : 0,
@@ -515,10 +522,12 @@ function MeetupGroup({ title, meetups, resource, memberId, proposedId, history, 
   }
   return (
     <section className="mb-6 min-[1024px]:mb-5" aria-labelledby={id}>
-      <Heading className="mb-3 text-base font-bold tracking-tight min-[1024px]:mb-2 min-[1024px]:leading-5" id={id}>{title}</Heading>
-      <ul id={list} className="meetup-list">
+      <Heading className="mb-3 flex items-center gap-2 text-base font-bold tracking-tight min-[1024px]:mb-2 min-[1024px]:leading-5" id={id}>
+        {title}{busy && <Spinner />}
+      </Heading>
+      {visible.length > 0 && <ul id={list} className="meetup-list">
         {visible.map(({ row }) => row)}
-      </ul>
+      </ul>}
       {canExpand && <Button className="mt-3" variant="quiet" aria-expanded={expanded} aria-controls={list} onClick={() => setExpanded(!expanded)}>
         {expanded ? 'Show fewer dates' : 'Show more dates'}
       </Button>}
