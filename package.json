@@ -18,7 +18,7 @@
     "start": "node server/dist/main.js",
     "test": "tsc -p tsconfig.tooling.json && tsc -p e2e/tsconfig.json && node --test \"test/*.test.mts\" && npm test --workspaces",
     "test:e2e": "playwright test --config=e2e/playwright.config.ts",
-    "upshot": "npx --yes github:octadecimal/upshot#f3b2ce3a45385a8d026a8350bffb34ccca76487e"
+    "upshot": "npx --yes github:octadecimal/upshot#c4cc93c99ff9636e92961411bcfdb71c432a533f"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",
