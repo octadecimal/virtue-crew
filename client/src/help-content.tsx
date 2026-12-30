@@ -114,10 +114,10 @@ export const topics: { id: string; title: string; questions: [id: string, questi
       ['find-chat', 'Where are Crew Chat, Announcements, and direct messages?', <>
         <HelpLink to="/chat">Chat</HelpLink> contains Crew Chat, <HelpLink to="/chat/announcements">Announcements</HelpLink>, and your direct conversations.
         Crew Chat is for the group, and the Operator writes announcements. See <HelpLink to="/help#private-message">how to start a private conversation</HelpLink>.
-        A green dot on a member’s photo means they’re free to call now. On a wide screen, the header above a direct message then has a call button if they share a phone number with you.
+        A green dot on a member’s photo means they’re free to call now. The header above a direct message then has a call button if they share a phone number with you.
         On a very wide screen, a panel beside the messages shows who is free to call and your next meetups, or the person you’re messaging.
         Messages sent close together share one name and time; point at a message to see its full date and when it was edited or deleted.
-        Select a member’s name or photo to see their profile. In a direct message, select their photo, or <strong>View Profile</strong> in the header on a wide screen.
+        Select a member’s name or photo to see their profile. In a direct message, select their photo or <strong>View Profile</strong> in the header.
         When you scroll up, the round down arrow returns to the latest message. The number on it counts your new messages.
       </>],
       ['greet-chat', 'What can I say in Crew Chat?', <>
@@ -134,6 +134,11 @@ export const topics: { id: string; title: string; questions: [id: string, questi
       </>],
       ['private-message', 'How do I start a private conversation?', <>
         On <HelpLink to="/crew">Crew</HelpLink>, select the message button beside a name. In Chat, select <strong>New Message</strong> and choose a member. You can also open their profile and choose <strong>Send Private Message</strong> when available.
+      </>],
+      ['close-chat', 'How do I close a direct message?', <>
+        Open the conversation and choose <strong>Close chat</strong> (×) in the header. On a wide screen, you can also choose × beside the person’s name in <strong>Direct Messages</strong>.
+        Closing a chat hides it from your list and keeps its messages. Open it again to see the history. A new message from either person returns it to the list.
+        Confirming also clears your unsent draft.
       </>],
       ['chat-mention', 'How do I mention someone?', <>
         In Crew Chat or when writing an announcement, type <strong>@</strong> followed by part of the person’s name or handle.

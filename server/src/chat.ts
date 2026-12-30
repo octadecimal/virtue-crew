@@ -153,10 +153,14 @@ export async function hasAttendanceNotice(db: EntityManager, memberId: number, m
   return Boolean(notice);
 }
 
-const directActivity = `activity AS (
+const directActivity = `latest_direct_messages AS (
   SELECT member_high AS peer_id, MAX(id) AS latest FROM chat_messages WHERE member_low = ? GROUP BY member_high
   UNION ALL
   SELECT member_low, MAX(id) FROM chat_messages WHERE member_high = ? GROUP BY member_low
+), activity AS (
+  SELECT messages.peer_id, messages.latest FROM latest_direct_messages messages
+  LEFT JOIN chat_closed_conversations closed ON closed.member_id = ? AND closed.peer_id = messages.peer_id
+  WHERE closed.closed_after_message_id IS NULL OR messages.latest > closed.closed_after_message_id
 )`;
 
 type ChatSummary = {
@@ -517,7 +521,7 @@ export class ChatController {
         SELECT m.id AS memberId, m.display_name AS displayName
         FROM activity JOIN members m ON m.id = activity.peer_id
         WHERE m.active = 1 ORDER BY activity.latest DESC
-      `, [member.id, member.id]);
+      `, [member.id, member.id, member.id]);
     });
   }
 
@@ -557,7 +561,7 @@ export class ChatController {
           AND unread.sender_id <> ? AND ${liveMessage('unread')}
         GROUP BY t.memberId, t.announcement
         ORDER BY (t.memberId IS NOT NULL OR t.announcement = 1), t.activityId DESC, t.memberId
-      `, [member.id, member.id, member.id, member.id, member.id, member.id, member.id, member.chat_read_baseline, member.id]);
+      `, [member.id, member.id, member.id, member.id, member.id, member.id, member.id, member.id, member.chat_read_baseline, member.id]);
       const globals = rows.filter(row => row.memberId === null);
       const [crew, announcements] = globals.map(({ memberId, displayName, announcement, celebrationMentions, ...summary }): ChatSummary => {
         if (celebrationMentions === null || summary.lastMessage === null) return summary;
@@ -689,6 +693,33 @@ export class ChatController {
       if (row) return member.id;
     }, { transaction: true });
     if (changed) await this.notices.publishRead(changed);
+  }
+
+  @Put('dm/:memberId/close')
+  @HttpCode(204)
+  async closeDirectChat(@Req() request: Request, @Param('memberId') memberId: string) {
+    const owner = await this.accounts.asMember(request, async (db, member) => {
+      requireCurrentMember(request, member.id);
+      const peer = await activePeer(db, member.id, memberId);
+      const [{ latest }] = await db.query<{ latest: number }[]>(`
+        SELECT COALESCE(MAX(id), 0) AS latest FROM chat_messages
+        WHERE member_low = ? AND member_high = ? AND announcement = ?
+      `, [Math.min(member.id, peer), Math.max(member.id, peer), 0]);
+      await db.query(`
+        INSERT INTO chat_closed_conversations(member_id, peer_id, closed_after_message_id) VALUES (?, ?, ?)
+        ON CONFLICT(member_id, peer_id) DO UPDATE SET closed_after_message_id =
+          MAX(chat_closed_conversations.closed_after_message_id, excluded.closed_after_message_id)
+      `, [member.id, peer, latest]);
+      if (latest > member.chat_read_baseline) {
+        await db.query(`
+          INSERT INTO chat_read_cursors(member_id, peer_id, last_read_id) VALUES (?, ?, ?)
+          ON CONFLICT(member_id, peer_id) DO UPDATE SET last_read_id = excluded.last_read_id
+          WHERE excluded.last_read_id > chat_read_cursors.last_read_id
+        `, [member.id, peer, latest]);
+      }
+      return member.id;
+    }, { transaction: true });
+    await this.notices.publishRead(owner);
   }
 
   @Get(messageRoutes)
@@ -869,6 +900,9 @@ export class ChatController {
         }
       } else {
         const recipient = thread[0] === member.id ? thread[1] : thread[0];
+        await db.query(`DELETE FROM chat_closed_conversations
+          WHERE (member_id = ? AND peer_id = ?) OR (member_id = ? AND peer_id = ?)`,
+        [member.id, recipient, recipient, member.id]);
         await queueNotification(db, recipient, 'direct', {
           title: 'New direct message', body: 'Open Virtue Crew to see your message.',
           url: `/chat/dm/${member.id}`, tag: `direct-${message.id}`, soundId,

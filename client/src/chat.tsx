@@ -4,7 +4,7 @@ import { useDialogViewport } from './dialog-viewport';
 import { useHookstate, type State } from '@hookstate/core';
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, FormEvent, KeyboardEvent, MouseEvent, PointerEvent, ReactNode, Ref, RefObject, SetStateAction, UIEvent, WheelEvent } from 'react';
-import { Link, Navigate, Outlet, useLocation, useMatch, useOutletContext, useParams } from 'react-router-dom';
+import { Link, Navigate, Outlet, useLocation, useMatch, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { ArrowDown, ArrowUp, CalendarCheck, CalendarDays, ChartNoAxesColumn, Check, Ellipsis, ImagePlus, Link2, Pencil, Plus, Reply, Flag, Lightbulb, SmilePlus, Trash2, X } from 'lucide-react';
 import { io, type Socket } from 'socket.io-client';
 import { newClientId, requestError, requireJson, sessionChangeKey, useAction, useResource, type ActionStatus, type ApiRequest, type RequestOptions } from './api';
@@ -376,7 +376,8 @@ export function useChatConnection({ api, crew, member, setMember }: Pick<AppCont
 
 export function Chat() {
   const { chat, crew, member, setMember, focusContent, showSaveSuccess } = useOutletContext<AppContext>();
-  const { chatApi, connected, verified, crewCurrent, historyRevision, updates, overview, error, refresh, drafts } = chat;
+  const { chatApi, connected, verified, crewCurrent, historyRevision, updates, overview, error, refresh, drafts, setDrafts, sendAttempts } = chat;
+  const navigate = useNavigate();
   const { id: memberId, isAdmin, isOperator } = member;
   const peerId = useMatch('/chat/dm/:memberId')?.params.memberId;
   const { search } = useLocation();
@@ -393,6 +394,10 @@ export function Chat() {
   useCrewRefresh(refreshCrew);
 
   const [searchMembers, setSearchMembers] = useState(false);
+  const [closingChat, setClosingChat] = useState<ChatProfileTrigger | null>(null);
+  function openCloseChat(target: ChatProfileTrigger) {
+    if (verified) setClosingChat(target);
+  }
   const [showActionsHint, setShowActionsHint] = useState(() => {
     try {
       return !localStorage.getItem(actionsHintKey);
@@ -466,7 +471,10 @@ export function Chat() {
     else focusContent();
   }, [focusContent]);
   const closeAttendanceProfile = useCallback(() => setAuthor(previous => previous?.fromAttendance ? null : previous), []);
-  useLayoutEffect(() => setAuthor(null), [current, memberId]);
+  useLayoutEffect(() => {
+    setAuthor(null);
+    setClosingChat(null);
+  }, [current, memberId]);
   // An attendance change can close the dialog without a press.
   const opened = useRef<{ author: Author; current: string } | null>(null);
   useLayoutEffect(() => {
@@ -479,7 +487,7 @@ export function Chat() {
     <div className={`chat-layout${details ? ' chat-layout-details' : ''}`} ref={page}>
       <div className="chat-sidebar">
         <ChatConversations wide={wide} verified={verified} overview={overview} drafts={draftThreads} current={current}
-          photos={photos} free={free} onNewMessage={() => {
+          photos={photos} free={free} onCloseChat={openCloseChat} onNewMessage={() => {
             refreshCrew();
             setSearchMembers(true);
           }} />
@@ -488,8 +496,8 @@ export function Chat() {
         {error && <RequestError onRetry={refresh}>{error}</RequestError>}
       </div>
       <div className="chat-main">
-        {wide && <ChatHeader title={name} announcement={announcement} members={crewMembers?.length} free={free.size} onViewProfile={openProfile}
-          peer={shownPeer} />}
+        {(wide || Boolean(peerId)) && <ChatHeader title={name} announcement={announcement} members={crewMembers?.length} free={free.size}
+          onViewProfile={openProfile} onCloseChat={openCloseChat} peer={shownPeer} />}
         {!announcement && <ChatReminder api={chatApi} member={member} onDismiss={focusContent} showActionsHint={showActionsHint}
           dismissActionsHint={dismissActionsHint} />}
         <div className="relative chat-surface">
@@ -510,6 +518,28 @@ export function Chat() {
       </div>
       {details && <ChatDetails verified={verified} peer={shownPeer} crew={crewMembers} currentCrew={currentCrew} api={chatApi}
         onViewProfile={openProfile} />}
+      {verified && closingChat && <CloseChatDialog name={closingChat.displayName} hasDraft={Boolean(drafts.get(`dm/${closingChat.id}`)?.text)}
+        save={() => chatApi(`/chat/dm/${closingChat.id}/close`, { method: 'PUT' })}
+        onCancel={() => {
+          setClosingChat(null);
+          if (closingChat.trigger.isConnected) closingChat.trigger.focus({ preventScroll: true });
+          else focusContent();
+        }}
+        onSaved={() => {
+          const conversation = `dm/${closingChat.id}`;
+          setDrafts(current => {
+            if (!current.has(conversation)) return current;
+            const next = new Map(current);
+            next.delete(conversation);
+            return next;
+          });
+          sendAttempts.delete(conversation);
+          refresh();
+          showSaveSuccess(`Chat with ${closingChat.displayName} closed.`);
+          setClosingChat(null);
+          if (peerId === String(closingChat.id)) void navigate('/chat');
+          focusContent();
+        }} />}
       {verified && author && <CrewProfileDialog author={author} api={chatApi} viewerId={memberId} peerId={peerId} setMember={setMember} updates={updates}
         saveToast={profileToast}
         onClose={() => {
@@ -557,6 +587,34 @@ function ChatChoiceDialog({ title, onClose, busy, className, headerClose, childr
       {children(close)}
     </dialog>
   );
+}
+
+function CloseChatDialog({ name, hasDraft, save, onCancel, onSaved }: {
+  name: string; hasDraft: boolean; save: () => Promise<unknown>; onCancel: () => void; onSaved: () => void;
+}) {
+  const action = useAction();
+  const saved = useRef(false);
+  return <ChatChoiceDialog title={`Close chat with ${name}?`} busy={action.pending}
+    onClose={() => { if (!saved.current) onCancel(); }}>{close => (
+    <form onSubmit={event => {
+      event.preventDefault();
+      void action.run(async () => {
+        await save();
+        saved.current = true;
+        close();
+        onSaved();
+      });
+    }}>
+      <p className="subtitle">This hides the conversation from your Direct Messages list without deleting any messages.
+        You can still open it again to see the history, and a new message from either of you returns it to the list.</p>
+      {hasDraft && <p className="subtitle">Your unsent draft will be cleared.</p>}
+      {action.error && <Feedback action={action} />}
+      <div className="dialog-actions">
+        <Button autoFocus variant="quiet" disabled={action.pending} onClick={close}>Cancel</Button>
+        <Button type="submit" variant="danger" disabled={action.pending} pending={action.pending}>Close Chat</Button>
+      </div>
+    </form>
+  )}</ChatChoiceDialog>;
 }
 
 function ChatMemberSearch({ members, viewerId, error, refresh, onClose }: {
