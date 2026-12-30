@@ -2205,8 +2205,9 @@ app('chat delivers messages live, fills gaps after reconnect, and opens private 
     await expect(admin).toHaveURL(`${app.origin}/chat/dm/${peer.id}`);
     const newConversation = adminConversations.getByRole('link', { name: peer.displayName, exact: true });
     await expect(newConversation).toHaveAttribute('aria-current', 'page');
-    await expect(admin.getByRole('main').getByRole('heading')).toHaveCount(0);
+    await expect(admin.getByRole('main').getByRole('heading', { name: peer.displayName, exact: true })).toBeVisible();
     await crewChat.click();
+    await expect(admin.getByRole('main').getByRole('heading')).toHaveCount(0);
     await expect(newConversation).toHaveCount(0);
     await admin.goBack();
     await expect(newConversation).toHaveAttribute('aria-current', 'page');
