@@ -4880,7 +4880,8 @@ test('upgrading chat and released databases applies only their missing migration
   const beforeRoundupSnapshots = [...beforeRoundupEditions, 'ChatRoundupEditions1760000000047'];
   const beforeHomeChanges = [...beforeRoundupSnapshots, 'ChatRoundupSnapshots1760000000048'];
   const beforeRoundupUpcoming = [...beforeHomeChanges, 'HomeMeetupChangeDetails1760000000049'];
-  const current = [...beforeRoundupUpcoming, 'ChatRoundupUpcoming1760000000050'];
+  const beforeClosedChat = [...beforeRoundupUpcoming, 'ChatRoundupUpcoming1760000000050'];
+  const current = [...beforeClosedChat, 'ChatClosedConversations1760000000051'];
   const migrations = Object.values(migrationTypes);
   for (const [caseIndex, applied] of [[chat], [setup], [setup, chat, crewCode], [setup, push, crewCode, notificationSetup],
     released, [...released, joinNotices], [...released, joinNotices, activity], [...released, joinNotices, activity, mentions],
@@ -4897,7 +4898,8 @@ test('upgrading chat and released databases applies only their missing migration
     [...quickInviteWelcomeRelease, chatQuickInvites], preVirtualQuickInvites, masterBeforeDailyTips, masterHead,
     photoPreview, photoReportsPreview, integratedPreview, welcomePhotoPreview, featureRelease, featureHead, mergedBeforePhotoCards, photoHead,
     beforeLocationAddress, beforeQuickInviteAddress, beforeGoogleIdentity, googlePreview, beforeSeriesFrequency, beforeDailyRoundups,
-    beforeLazySeries, beforeRoundupEditions, beforeRoundupSnapshots, beforeHomeChanges, beforeRoundupUpcoming, current, [...activityRelease, legacyReminders]].entries()) {
+    beforeLazySeries, beforeRoundupEditions, beforeRoundupSnapshots, beforeHomeChanges, beforeRoundupUpcoming,
+    beforeClosedChat, current, [...activityRelease, legacyReminders]].entries()) {
     const missing = current.filter(name => !applied.includes(name));
     const hasDailyTips = applied.includes(dailyTips);
     const hasDailyRoundups = applied.includes(dailyRoundups);
@@ -5168,6 +5170,16 @@ test('upgrading chat and released databases applies only their missing migration
         const remaining = await rollback.query<{ name: string }[]>(
           "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'chat_roundup_remove_upcoming_%'");
         assert.deepEqual(remaining, []);
+      } finally {
+        await rollback.destroy();
+      }
+    }
+    if (applied === beforeClosedChat) {
+      const rollback = await new DataSource({ type: 'better-sqlite3', database, migrations }).initialize();
+      try {
+        assert.deepEqual(await rollback.query('SELECT * FROM chat_closed_conversations'), []);
+        await undoMigrationsFrom(rollback, 1760000000051);
+        assert.deepEqual(await rollback.query("SELECT name FROM sqlite_master WHERE name LIKE 'chat_closed_conversations%'"), []);
       } finally {
         await rollback.destroy();
       }
@@ -10137,9 +10149,13 @@ test('chat preserves referenced demo members on cleanup and clears messages and 
   assert.equal((await call('/admin/members', { method: 'POST', cookie: admin, body: { ...credentials, displayName: 'Demo Chat' } })).status, 201);
   const { cookie: demo } = await call('/auth/login', { method: 'POST', body: credentials });
   const { data: { id: demoId } } = await call('/me', { cookie: demo });
+  const empty = { username: 'demo-empty-chat', password: peerPassword };
+  assert.equal((await call('/admin/members', { method: 'POST', cookie: admin, body: { ...empty, displayName: 'Demo Empty Chat' } })).status, 201);
+  const { cookie: emptySession } = await call('/auth/login', { method: 'POST', body: empty });
+  const { data: { id: emptyId } } = await call('/me', { cookie: emptySession });
   const db = await openDatabase(path);
   try {
-    await db.run(sql => sql.query('UPDATE members SET is_seeded = 1 WHERE id = ?', [demoId]));
+    await db.run(sql => sql.query('UPDATE members SET is_seeded = 1 WHERE id IN (?, ?)', [demoId, emptyId]));
   } finally { await db.onApplicationShutdown(); }
 
   const dm = `/chat/dm/${demoId}/messages` as const;
@@ -10157,10 +10173,13 @@ test('chat preserves referenced demo members on cleanup and clears messages and 
   assert.equal((await call(`${crew}/${crewMessage.id}/report`, { method: 'POST', cookie: demo, body: {} })).status, 201);
   const rootId = (await call('/me', { cookie: root })).data.id;
   assert.equal((await call(`/me/blocks/${demoId}`, { method: 'PUT', cookie: root, body: { ownerId: rootId } })).status, 204);
+  assert.equal((await call(`/chat/dm/${demoId}/close`, { method: 'PUT', cookie: root })).status, 204);
+  assert.equal((await call(`/chat/dm/${emptyId}/close`, { method: 'PUT', cookie: root })).status, 204);
   assert.equal((await call('/chat/crew/mute', { method: 'PUT', cookie: root, body: { ownerId: rootId, muted: true } })).status, 204);
   assert.equal((await call('/chat/announcements/mute', { method: 'PUT', cookie: root, body: { ownerId: rootId, muted: true } })).status, 204);
   const cleaned = await call('/admin/database/remove-seeded', { method: 'POST', cookie: root, body: { currentPassword: password } });
   assert.equal(cleaned.status, 200);
+  assert.equal(cleaned.data.removed.members, 1);
   assert.deepEqual(cleaned.data.retained.members, [{
     username: 'demo-chat', reasons: ['messages', 'message reports', 'conversation settings'], needsPasswordReset: false,
   }]);
@@ -10190,7 +10209,7 @@ test('chat preserves referenced demo members on cleanup and clears messages and 
   assert.deepEqual((await call('/chat/threads', { cookie: newRoot })).data, []);
   const reopened = await openDatabase(path);
   try {
-    for (const table of ['chat_read_cursors', 'chat_mutes', 'announcement_read_cursors', 'announcement_mutes',
+    for (const table of ['chat_read_cursors', 'chat_closed_conversations', 'chat_mutes', 'announcement_read_cursors', 'announcement_mutes',
       'member_blocks', 'message_reports', 'chat_polls', 'chat_poll_votes', 'chat_daily_tips', 'chat_daily_roundups']) {
       assert.deepEqual(await reopened.run(sql => sql.query(`SELECT * FROM ${table}`)), []);
     }
@@ -10573,6 +10592,83 @@ test('member blocks stop new direct activity and contact sharing in both directi
   assert.equal(unblocked.phone, '415-555-0106');
   assert.equal(unblocked.email, null);
   assert.equal((await send(reverse, peer, 'unblocked', 'Unblocked')).status, 201);
+});
+
+test('closing a direct chat is private, marks it read, and preserves history until either member sends again', async t => {
+  const { call, admin } = await fixture(t);
+  const peer = required((await register(call, await invite(call, admin), 'close-peer', 'Close Peer')).cookie);
+  assert.equal((await call('/me', { method: 'PATCH', cookie: peer, body: { displayName: 'Close Peer' } })).status, 200);
+  const close = (cookie: Session, id: number) => call(`/chat/dm/${id}/close`, { method: 'PUT', cookie });
+  const history = '/chat/dm/2/messages';
+  const send = (cookie: Session, url: ChatPath, clientId: string) =>
+    call(url, { method: 'POST', cookie, body: { clientId, body: clientId } });
+  const direct = async (cookie: Session) => (await call('/chat/conversations', { cookie })).data.direct;
+  const threads = async (cookie: Session) => (await call('/chat/threads', { cookie })).data;
+  const first = await send(peer, '/chat/dm/1/messages', 'before-close');
+  assert.equal(first.status, 201);
+  assert.equal((await direct(admin))[0].unreadCount, 1);
+
+  const [ownerTab, ownerOtherTab, peerTab] = [admin, admin, peer].map(cookie =>
+    chatSocket(t, call, cookie, { Origin: call.origin }));
+  for (const socket of [ownerTab, ownerOtherTab, peerTab]) {
+    const ready = socketOnce(socket, 'connect', { signal: AbortSignal.timeout(3000) });
+    socket.connect();
+    await ready;
+  }
+  let peerReads = 0;
+  peerTab.on('chat:read', () => { peerReads++; });
+  const reads: string[] = [];
+  ownerTab.once('chat:read', () => reads.push('first'));
+  ownerOtherTab.once('chat:read', () => reads.push('second'));
+  assert.equal((await close(admin, 2)).status, 204);
+  for (const socket of [ownerTab, ownerOtherTab, peerTab]) await socket.timeout(1000).emitWithAck('chat:focused-dm', null);
+  assert.deepEqual(reads.sort(), ['first', 'second']);
+  assert.equal(peerReads, 0);
+
+  assert.deepEqual(await direct(admin), []);
+  assert.deepEqual((await call('/chat/conversations', { cookie: admin })).data.order, ['crew', 'announcements']);
+  assert.deepEqual(await threads(admin), []);
+  assert.equal((await direct(peer))[0].memberId, 1);
+  assert.deepEqual(await threads(peer), [{ memberId: 1, displayName: 'crew-admin' }]);
+  assert.deepEqual((await call('/chat/dm/2/read', { cookie: admin })).data, { firstUnreadId: null, hasOlder: false });
+  assert.equal(messageBody((await call(history, { cookie: admin })).data[0]), 'before-close');
+  assert.deepEqual((await call(`/chat/dm/message-links/${first.data.id}`, { cookie: admin })).data, { peerId: 2 });
+  assert.equal((await call(`${history}?from=${first.data.id}`, { cookie: admin })).data[0].id, first.data.id);
+  assert.equal((await send(peer, '/chat/dm/1/messages', 'before-close')).status, 201);
+  assert.deepEqual(await threads(admin), []);
+
+  assert.equal((await send(admin, history, 'owner-reopened')).status, 201);
+  assert.equal((await direct(admin))[0].unreadCount, 0);
+  assert.deepEqual(await threads(admin), [{ memberId: 2, displayName: 'Close Peer' }]);
+  assert.equal((await close(admin, 2)).status, 204);
+  assert.equal((await close(peer, 1)).status, 204);
+  assert.equal((await send(peer, '/chat/dm/1/messages', 'peer-reopened')).status, 201);
+  assert.equal((await direct(admin))[0].unreadCount, 1);
+  assert.equal((await direct(peer))[0].unreadCount, 0);
+  assert.equal((await threads(admin))[0].memberId, 2);
+  assert.equal((await threads(peer))[0].memberId, 1);
+});
+
+test('closing a direct chat accepts blocked peers and empty drafts and validates the member and peer', async t => {
+  const { call, admin } = await fixture(t);
+  await register(call, await invite(call, admin), 'close-blocked', 'Close Blocked');
+  await register(call, await invite(call, admin), 'close-empty', 'Close Empty');
+  const close = (id: number, headers?: Record<string, string>) =>
+    call(`/chat/dm/${id}/close`, { method: 'PUT', cookie: admin, headers });
+  assert.equal((await close(3)).status, 204);
+  assert.equal((await close(3)).status, 204);
+  assert.deepEqual((await call('/chat/dm/3/messages', { cookie: admin })).data, []);
+  assert.equal((await call('/chat/dm/2/messages', {
+    method: 'POST', cookie: admin, body: { clientId: 'before-block', body: 'Before blocking' },
+  })).status, 201);
+  assert.equal((await call('/me/blocks/2', { method: 'PUT', cookie: admin, body: { ownerId: 1 } })).status, 204);
+  assert.equal((await close(2)).status, 204);
+  assert.deepEqual((await call('/chat/threads', { cookie: admin })).data, []);
+  assert.equal((await close(1)).status, 400);
+  assert.equal((await close(99)).status, 404);
+  assert.equal((await close(3, { 'X-Chat-Member-Id': '2' })).status, 409);
+  assert.equal((await call('/admin/members/3', { method: 'PATCH', cookie: admin, body: { active: false } })).status, 200);
+  assert.equal((await close(3)).status, 404);
 });
 
 test('conversation mutes cancel queued push and retain unread messages independently', async t => {

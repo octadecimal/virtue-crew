@@ -453,6 +453,10 @@
     @apply bg-secondary text-foreground;
   }
 
+  .chat-direct-row {
+    display: contents;
+  }
+
   .chat-new-message {
     @apply order-last my-2 shrink-0;
   }
@@ -521,7 +525,7 @@
   }
 
   .chat-header {
-    @apply flex min-h-[60px] shrink-0 items-center gap-3 border-b border-border py-[8px] pl-[20px] pr-[16px];
+    @apply flex min-h-[52px] shrink-0 items-center gap-[8px] border-b border-border px-[10px] py-[4px];
     line-height: 1.33;
   }
 
@@ -548,6 +552,10 @@
   }
 
   @media (min-width: 1024px) {
+    .chat-header {
+      @apply min-h-[60px] gap-3 py-[8px] pl-[20px] pr-[16px];
+    }
+
     /* Never more than a third of the page, whatever the text size. */
     .chat-layout {
       @apply grid-cols-[min(16rem,100%/3)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)];
@@ -587,6 +595,44 @@
 
     .chat-conversations a::after {
       content: none;
+    }
+
+    .chat-direct-row {
+      @apply grid grid-cols-[minmax(0,1fr)_auto] items-center;
+    }
+
+    .button.chat-direct-close {
+      @apply size-[44px];
+    }
+
+    .chat-direct-close::after {
+      content: none;
+    }
+
+    @media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+      .chat-direct-row {
+        @apply relative block;
+      }
+
+      .button.chat-direct-close {
+        @apply pointer-events-none absolute right-[4px] top-1/2 size-[32px] -translate-y-1/2 opacity-0;
+      }
+
+      .chat-direct-row:hover .chat-direct-close, .chat-direct-row:focus-within .chat-direct-close {
+        @apply pointer-events-auto opacity-100;
+      }
+
+      .chat-direct-row:hover a:not([aria-current]) {
+        @apply bg-[#1e1e1e];
+      }
+
+      .chat-direct-row .chat-conversation-meta {
+        @apply min-w-[24px] motion-safe:transition-opacity;
+      }
+
+      .chat-direct-row:is(:hover, :focus-within) .chat-conversation-meta {
+        @apply opacity-0;
+      }
     }
 
     .chat-conversations a.chat-conversation-unread {
@@ -634,6 +680,12 @@
     @container chat-list (max-width: 12rem) {
       .chat-conversations a {
         @apply grid-cols-[28px_minmax(0,1fr)] gap-x-[8px] px-[8px];
+      }
+
+      @media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+        .chat-direct-row a {
+          @apply pr-[36px];
+        }
       }
 
       .chat-conversation-strip .chat-conversation-photo > .avatar {

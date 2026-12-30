@@ -3386,6 +3386,133 @@ app('daily roundup shows compact upcoming meetups only on today cards and soften
   await expect(ideasRegion).toBeVisible();
 });
 
+for (const mode of ['desktop', 'mobile'] as const) {
+  app(`close a direct chat on ${mode}`, async ({ app, context, appBrowser }) => {
+    const { origin } = app;
+    await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();
+    await using peer = await appBrowser.newContext();
+    await crewPeer(context, peer, origin, 'close-chat-peer', 'Casey Rivera', { free: true, phone: '702-555-0102' });
+    const { id: viewerId } = await (await context.request.get(`${origin}/api/me`)).json();
+    const { id: peerId } = await (await peer.request.get(`${origin}/api/me`)).json();
+    const send = (body: string) => peer.request.post(`${origin}/api/chat/dm/${viewerId}/messages`, {
+      data: { body, clientId: randomUUID() },
+    });
+    await expect(await send('Keep this message')).toBeOK();
+    await expect(await peer.request.post(`${origin}/api/chat/crew/messages`, {
+      data: { body: 'Crew alignment reference', clientId: randomUUID() },
+    })).toBeOK();
+    const mobile = mode === 'mobile';
+    await using browser = await appBrowser.newContext({
+      hasTouch: mobile, isMobile: mobile, viewport: { width: mobile ? 390 : 1440, height: 844 },
+      storageState: await context.storageState(),
+    });
+    const tab = await browser.newPage();
+    await tab.goto(`${origin}/chat${mobile ? '' : '/announcements'}`);
+    const conversations = tab.getByRole('navigation', { name: 'Conversations' });
+    const thread = conversations.getByRole('link', { name: 'Casey Rivera', exact: true });
+    const rowClose = conversations.getByRole('button', { name: 'Close chat with Casey Rivera', exact: true });
+    const header = tab.locator('.chat-header');
+    const headerClose = header.getByRole('button', { name: 'Close chat', exact: true });
+    const dialog = tab.getByRole('dialog', { name: 'Close chat with Casey Rivera?' });
+    const confirm = dialog.getByRole('button', { name: 'Close Chat', exact: true });
+    const crew = conversations.getByRole('link', { name: 'Crew Chat' });
+
+    if (mobile) {
+      await expect(header).toHaveCount(0);
+      await expect(rowClose).toHaveCount(0);
+      await conversations.getByRole('link', { name: 'Announcements' }).click();
+      await expect(header).toHaveCount(0);
+      await tab.setViewportSize({ width: 1024, height: 844 });
+      await expectFingerTarget(rowClose);
+      await expect(rowClose).toHaveCSS('opacity', '1');
+      await tab.setViewportSize({ width: 390, height: 844 });
+    } else {
+      const rightEdge = async (locator: Locator) => {
+        const { x, width } = await boundingBox(locator);
+        return x + width;
+      };
+      await expect(rowClose).toHaveCSS('pointer-events', 'none');
+      expect(await rightEdge(thread)).toBe(await rightEdge(crew));
+      expect(await rightEdge(thread.locator('time'))).toBe(await rightEdge(crew.locator('time')));
+      expect(await rightEdge(thread.locator('.chat-unread-badge'))).toBe(await rightEdge(crew.locator('.chat-unread-badge')));
+      await crew.click();
+      await thread.hover();
+      await expect(rowClose).toHaveCSS('opacity', '1');
+      await expect(rowClose).toHaveCSS('pointer-events', 'auto');
+      await expect(thread.locator('.chat-conversation-meta')).toHaveCSS('opacity', '0');
+      await rowClose.hover();
+      await expect(thread).toHaveCSS('background-color', 'rgb(30, 30, 30)');
+      await rowClose.click();
+      await expect(dialog.getByText(/without deleting any messages/)).toBeVisible();
+      await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await expect(rowClose).toBeFocused();
+      await expect(crew).toHaveAttribute('aria-current', 'page');
+      await rowClose.click();
+      let heldClose: Route | undefined;
+      await tab.route(`**/api/chat/dm/${peerId}/close`, route => { heldClose = route; }, { times: 1 });
+      await confirm.click();
+      await expect(confirm).toHaveAttribute('aria-busy', 'true');
+      await expect(confirm.locator('.pending-spinner')).toBeVisible();
+      await expect.poll(() => Boolean(heldClose)).toBe(true);
+      await heldClose!.fulfill({ status: 500, json: { message: 'Could not close this chat.' } });
+      await expect(dialog.getByRole('status')).toHaveText('Could not close this chat.');
+      await confirm.click();
+      await expect(thread).toHaveCount(0);
+      await expect(crew).toHaveAttribute('aria-current', 'page');
+      await expect(await send('Bring the chat back')).toBeOK();
+    }
+    await thread.click();
+    await expect(header.getByRole('heading', { name: 'Casey Rivera' })).toBeVisible();
+    await expect(header.getByRole('button', { name: 'View Profile' })).toBeVisible();
+    await expect(header.getByRole('link', { name: 'Call Casey Rivera' })).toBeVisible();
+    if (mobile) await expectFingerTarget(headerClose);
+    for (const width of mobile ? [320, 390, 768] : [1024, 1440, 1600, 2000]) {
+      await tab.setViewportSize({ width, height: 844 });
+      expect(await tab.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    }
+    const width = mobile ? 390 : 1024;
+    await tab.setViewportSize({ width, height: 844 });
+    const largerText = await tab.addStyleTag({ content: 'html { font-size: 200%; }' });
+    expect(await tab.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    if (!mobile) expect(await conversations.evaluate(nav => nav.scrollWidth - nav.clientWidth)).toBe(0);
+    await largerText.evaluate(node => node.parentNode?.removeChild(node));
+    await headerClose.click();
+    await expect(dialog).toBeVisible();
+    await tab.goBack();
+    await expect(dialog).toHaveCount(0);
+    await thread.click();
+    await expect(thread).toHaveAttribute('aria-current', 'page');
+    await expect(tab.getByRole('log').getByText('Keep this message')).toBeVisible();
+    const editor = tab.getByRole('textbox', { name: 'Message', exact: true });
+    await editor.click();
+    await tab.keyboard.insertText('Unsent draft');
+    await expect(tab.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
+    if (!mobile) await thread.hover();
+    await (mobile ? headerClose : rowClose).click();
+    await expect(dialog.getByText(/unsent draft will be cleared/i)).toBeVisible();
+    await confirm.click();
+    await expect(tab.getByText('Chat with Casey Rivera closed.')).toBeVisible();
+    await expect(crew).toHaveAttribute('aria-current', 'page');
+    await expect(mobile ? tab.getByRole('main') : editor).toBeFocused();
+    await expect(thread).toHaveCount(0);
+    if (mobile) await expect(header).toHaveCount(0);
+
+    await tab.getByRole('button', { name: 'New Message', exact: true }).click();
+    const picker = tab.getByRole('dialog', { name: 'New Message' });
+    await picker.getByRole('searchbox').fill('Casey');
+    await picker.getByRole('link', { name: 'Casey Rivera' }).click();
+    await expect(tab.getByRole('log').getByText('Keep this message')).toBeVisible();
+    await expect(editor).toBeEmpty();
+    await headerClose.click();
+    await confirm.click();
+    await expect(thread).toHaveCount(0);
+    await expect(await send('Reopen the chat')).toBeOK();
+    await expect(thread).toBeVisible();
+    await thread.click();
+    await expect(tab.getByRole('log').getByText('Reopen the chat')).toBeVisible();
+  });
+}
+
 app('mobile chat keeps only New Message pinned beside scrolling conversations', async ({ app, context, appBrowser }) => {
   const { origin } = app;
   await expect(await context.request.post(`${origin}/api/auth/login`, { data: { username, password } })).toBeOK();

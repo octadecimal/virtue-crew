@@ -1,5 +1,22 @@
 import type { MigrationInterface, QueryRunner } from 'typeorm';
 
+export class ChatClosedConversations1760000000051 implements MigrationInterface {
+  async up(db: QueryRunner) {
+    await db.query(`CREATE TABLE chat_closed_conversations (
+      member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      peer_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      closed_after_message_id INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (member_id, peer_id),
+      CHECK (member_id <> peer_id)
+    )`);
+    await db.query('CREATE INDEX chat_closed_conversations_by_peer ON chat_closed_conversations(peer_id)');
+  }
+
+  async down(db: QueryRunner) {
+    await db.query('DROP TABLE chat_closed_conversations');
+  }
+}
+
 export class ChatRoundupUpcoming1760000000050 implements MigrationInterface {
   async up(db: QueryRunner) {
     for (const [table, kinds] of [
