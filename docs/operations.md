@@ -26,7 +26,7 @@ The crew receives one series invitation. Everyone, including the organizer, repl
 
 When editing, rescheduling, or canceling a recurring meetup, choose **Only this meetup** or **This and following meetups**. Future changes leave dates that have already started in place. Canceling future meetups permanently removes the affected dates and their replies and stops new dates from appearing. Calendar exports add one confirmed meetup at a time. Update or remove external calendar copies manually after changes.
 
-In-person meetups can have a **Location name**, a **Location address**, or both. Organizers can update either field when confirming a time. Both appear in the meetup details and calendar exports.
+Organizers can choose **Confirm this time** until the scheduled end, even after the meetup starts. This applies to one-time meetups and recurring dates already created. For in-person meetups, organizers can update the **Location name** and **Location address** when confirming. Both appear in the meetup details and calendar exports.
 
 The organizer or an administrator can choose **Duplicate meetup** to open a draft with the title, description, meetup type, location name and address, and duration filled in. Enter a day, choose a time, and choose **Review Meetup** to check the draft before proposing it. The new meetup starts with fresh replies and video call setup.
 

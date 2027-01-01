@@ -1219,6 +1219,8 @@ function MeetupPage({ id }: { id?: string }) {
   const keeps = isOrganizer || meetup?.rsvp === 'yes' || meetup?.rsvp === 'maybe';
   const choosingTime = isOrganizer && !seriesStarted && (confirmed
     ? !completed && choosingReplacement.get() : !meetup?.proposedStart || choosingReplacement.get());
+  const canReplaceProposal = !seriesStarted && !choosingTime;
+  const canConfirmProposal = !historyStatus;
   const helpFindTime = Boolean(meetup && !scheduledStart && !isOrganizer && !historyStatus);
   const scheduleKey = meetup && JSON.stringify([meetup.proposalVersion, meetup.startDate, meetup.endDate, meetup.durationMinutes, meetup.meetupType]);
 
@@ -1248,10 +1250,12 @@ function MeetupPage({ id }: { id?: string }) {
         {!isOrganizer && !confirmed && meetup.proposedStart && <ScheduleFit fits={meetup.proposalFitsSchedule} />}
         {replyResource && <DetailRsvp meetup={meetup} resource={replyResource} />}
         {keeps && <MeetupKeep calendar={calendar} calendarNote={calendarNote} shareButton={shareButton} onShare={openSharing} />}
-        {isOrganizer && !confirmed && meetup.proposedStart && meetup.rsvpTally && !seriesStarted && <OrganizerProposal
+        {isOrganizer && !confirmed && meetup.proposedStart && meetup.rsvpTally && (canConfirmProposal || canReplaceProposal) && <OrganizerProposal
           key={JSON.stringify([meetup.startDate, meetup.endDate, meetup.durationMinutes, meetup.meetupType])}
-          meetup={meetup} action={update} confirming={update.pending && confirming} choosing={Boolean(choosingTime)}
-          onChoose={() => choosingReplacement.set(true)} onConfirm={confirmTime} />}
+          meetup={meetup} action={update} confirming={update.pending && confirming}
+          waitingForReplies={Boolean(replyResource && meetup.rsvpTally.awaitingReply)}
+          onChoose={canReplaceProposal ? () => choosingReplacement.set(true) : undefined}
+          onConfirm={canConfirmProposal ? confirmTime : undefined} />}
       </section>
       {isOrganizer && confirmed && !completed && !seriesStarted && !choosingReplacement.get() && <div className="mt-4">
         <Button variant="quiet" data-replace-time onClick={() => choosingReplacement.set(true)}>Reschedule meetup</Button>
@@ -1567,9 +1571,9 @@ function EditMeetup({ api, meetup, path, refresh, completed, onClose }: {
   </dialog>;
 }
 
-function OrganizerProposal({ meetup, action, confirming, choosing, onChoose, onConfirm }: {
-  meetup: MeetupDetails; action: MeetupAction; confirming: boolean; choosing: boolean; onChoose: () => void;
-  onConfirm: (location: { meetingSpot?: string | null; meetingAddress?: string | null }) => void;
+function OrganizerProposal({ meetup, action, confirming, waitingForReplies, onChoose, onConfirm }: {
+  meetup: MeetupDetails; action: MeetupAction; confirming: boolean; waitingForReplies: boolean; onChoose?: () => void;
+  onConfirm?: (location: { meetingSpot?: string | null; meetingAddress?: string | null }) => void;
 }) {
   const [spotDraft, setSpotDraft] = useState<string>();
   const [addressDraft, setAddressDraft] = useState<string>();
@@ -1577,10 +1581,10 @@ function OrganizerProposal({ meetup, action, confirming, choosing, onChoose, onC
   const meetingAddress = addressDraft ?? meetup.meetingAddress ?? '';
   const editing = action.pending || meetingSpot !== (meetup.meetingSpot ?? '') || meetingAddress !== (meetup.meetingAddress ?? '');
   return <div className="mt-4 border-t border-border pt-4" data-release-editing={editing || undefined}>
-    {Boolean(meetup.rsvpTally?.awaitingReply) && <p className="hint mb-3">Waiting for the crew to respond. Give everyone a day or two to reply before confirming.</p>}
+    {waitingForReplies && <p className="hint mb-3">Waiting for the crew to respond. Give everyone a day or two to reply before confirming.</p>}
     <div className="flex flex-wrap gap-2">
-      {!choosing && <Button variant="quiet" data-replace-time onClick={onChoose}>Propose another time</Button>}
-      <ConfirmAction title="Confirm this time" variant="primary" action={action} pending={confirming}
+      {onChoose && <Button variant="quiet" data-replace-time onClick={onChoose}>Propose another time</Button>}
+      {onConfirm && <ConfirmAction title="Confirm this time" variant="primary" action={action} pending={confirming}
         onConfirm={() => {
           const spot = meetingSpot.trim() || null;
           const address = meetingAddress.trim() || null;
@@ -1599,7 +1603,7 @@ function OrganizerProposal({ meetup, action, confirming, choosing, onChoose, onC
           ? 'Confirm the proposed time and create a private video call for the crew? You can confirm with any reply tally.'
           : 'Confirm the proposed time for the crew? You can confirm with any reply tally.'}>
         Confirm this time
-      </ConfirmAction>
+      </ConfirmAction>}
     </div>
   </div>;
 }

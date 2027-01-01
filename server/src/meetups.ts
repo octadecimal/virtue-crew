@@ -1576,7 +1576,9 @@ export class MeetupController implements OnApplicationBootstrap, OnModuleDestroy
       if (meetup.proposed_start === null || meetup.proposal_version !== version) {
         throw new ConflictException('The proposed time changed. Refresh and try again.');
       }
-      if (meetup.proposed_start <= Date.now()) throw new BadRequestException('Choose a future start time.');
+      if (meetup.proposed_start + meetup.duration_minutes * minute <= Date.now()) {
+        throw new BadRequestException('The proposed meetup has already ended.');
+      }
       const virtual = meetup.meetup_type === 'virtual';
       const spot = virtual ? null : meetingSpot === undefined ? meetup.meeting_spot : optionalLocation(meetingSpot, 'Location name');
       const address = virtual ? null : meetingAddress === undefined ? meetup.meeting_address : optionalLocation(meetingAddress, 'Location address');
