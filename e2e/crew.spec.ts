@@ -2896,6 +2896,33 @@ app('a series date that starts while its list is open drops its reply buttons', 
   await expect(page.getByRole('region', { name: 'Upcoming Dates' }).locator('.meetup-chip')).toHaveText('Proposal time passed');
 });
 
+app('a started series date keeps its confirmation action until it ends', async ({ app, page }) => {
+  const { origin } = app;
+  await expect(await page.request.post(origin + '/api/auth/login', { data: { username, password } })).toBeOK();
+  const start = new Date(Date.now() + 3 * 86_400_000);
+  start.setUTCHours(20, 0, 0, 0);
+  const date = start.toISOString().slice(0, 10);
+  const created = await page.request.post(origin + '/api/meetups', { data: {
+    title: 'Weekly video meetup', meetupType: 'virtual', durationMinutes: 30,
+    startDate: date, endDate: date, start: start.toISOString(),
+    recurrence: { key: 'late-confirmation', acknowledgeDst: true },
+  } });
+  await expect(created).toBeOK();
+  const { id } = await created.json();
+  await page.clock.install({ time: start.getTime() - 60_000 });
+  await page.clock.pauseAt(start.getTime() - 10_000);
+  await page.goto(`${origin}/meetups/${id}`);
+  const confirm = page.getByRole('button', { name: 'Confirm this time' });
+  const replace = page.getByRole('button', { name: 'Propose another time' });
+  await expect(confirm).toBeVisible();
+  await expect(replace).toBeVisible();
+  await page.clock.runFor(10_000);
+  await expect(confirm).toBeVisible();
+  await expect(replace).toHaveCount(0);
+  await page.clock.fastForward(30 * 60_000);
+  await expect(confirm).toHaveCount(0);
+});
+
 app('a meetup that starts while the list is open stops asking for a reply', async ({ app, page }) => {
   const { origin } = app;
   await expect(await page.request.post(origin + '/api/auth/login', { data: { username, password } })).toBeOK();

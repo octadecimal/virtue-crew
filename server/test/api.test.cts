@@ -293,6 +293,7 @@ type ResponseData<P, M> =
   P extends `/meetups/series/${number}/dates` ? ResponseOf<MeetupController['seriesDates']> :
   P extends `/meetups/series/${number}/dates/${number}` ? ResponseOf<MeetupController['useSeriesDate']> :
   P extends MeetupPath ? ResponseOf<MeetupController['meetup']> :
+  P extends `${MeetupPath}/join` ? ResponseOf<MeetupController['join']> :
   P extends `${MeetupPath}/welcome` ? ResponseOf<MeetupController['welcome']> :
   P extends `${MeetupPath}/nearby` ? ResponseOf<MeetupController['nearby']> :
   P extends '/spontaneous/history' ? ResponseOf<SpontaneousController['history']> :
@@ -3336,6 +3337,64 @@ test('weekly confirmed detail updates use proposal fallback and one summary per 
   } })).status, 204);
   assert.deepEqual((await jobs()).map(row => [row.member_id, row.category]),
     [[2, 'proposal'], [3, 'confirmed'], [4, 'confirmed']]);
+});
+
+test('organizers can confirm a proposal after it starts and before its scheduled end', async t => {
+  const start = '2027-03-07T17:00:00.000Z';
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2027-03-01T18:00:00Z') });
+  const { call, admin, path: database } = await fixture(t, { pausePush: true });
+  const { cookie: peer } = await register(call, await invite(call, admin), 'late-confirmation-peer');
+  const jobs = await pushOutbox(database, [peer], ['confirmed', 'reminder']);
+  const previousKey = process.env.DAILY_API_KEY;
+  process.env.DAILY_API_KEY = 'late-confirmation-test';
+  t.after(() => {
+    if (previousKey === undefined) delete process.env.DAILY_API_KEY;
+    else process.env.DAILY_API_KEY = previousKey;
+  });
+  const fetchApi = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', async (url: string | URL | Request, init?: RequestInit) => {
+    if (String(url).startsWith(call.origin + '/api/')) return fetchApi(url, init);
+    const target = new URL(String(url));
+    assert.equal(target.origin, 'https://api.daily.co');
+    assert.equal(init?.method, 'POST');
+    if (target.pathname === '/v1/rooms') {
+      const { name, privacy, properties } = JSON.parse(String(init?.body));
+      assert.equal(privacy, 'private');
+      assert.equal(properties.nbf, Date.parse('2027-03-07T16:45:00Z') / 1000);
+      assert.equal(properties.exp, Date.parse('2027-03-07T19:00:00Z') / 1000);
+      return Response.json({ name, privacy, url: `https://crew-test.daily.co/${name}`, config: properties });
+    }
+    assert.equal(target.pathname, '/v1/meeting-tokens');
+    assert.equal(JSON.parse(String(init?.body)).properties.is_owner, true);
+    return Response.json({ token: 'mocked.late.token' });
+  });
+  const create = (fields: object) => call('/meetups', { method: 'POST', cookie: admin, body: {
+    start, startDate: '2027-03-07', endDate: '2027-03-07', durationMinutes: 60, acknowledgeAvailability: true, ...fields,
+  } });
+  const virtual = await create({ title: 'Weekly call', meetupType: 'virtual',
+    recurrence: { key: 'late-confirmation', endDate: '2027-03-14', acknowledgeDst: true } });
+  const physical = await create({ title: 'Coffee', meetingSpot: 'Library lobby' });
+  const expiring = await create({ title: 'Quick coffee', durationMinutes: 30 });
+  for (const result of [virtual, physical, expiring]) assert.equal(result.status, 201, JSON.stringify(result.data));
+  const virtualPath = `/meetups/${virtual.data.id}` as const;
+  const confirm = (id: number) => call(`/meetups/${id}/confirm`, {
+    method: 'POST', cookie: admin, body: { proposalVersion: 1 },
+  });
+  const reply = (answer: 'yes' | 'no') => call(`${virtualPath}/rsvp`, {
+    method: 'POST', cookie: peer, body: { proposalVersion: 1, answer },
+  });
+  assert.equal((await reply('yes')).status, 204);
+  t.mock.timers.setTime(Date.parse('2027-03-07T17:30:00Z'));
+  assert.equal((await confirm(expiring.data.id)).status, 400, 'confirmation closes at the scheduled end');
+  assert.equal((await confirm(virtual.data.id)).status, 204);
+  const joined = await call(`${virtualPath}/join`, { method: 'POST', cookie: admin });
+  assert.equal(joined.status, 200);
+  assert.match(joined.data.url, /^https:\/\/crew-test\.daily\.co\/.+\?t=mocked\.late\.token$/);
+  assert.equal((await reply('no')).status, 409);
+  assert.equal((await confirm(physical.data.id)).status, 204);
+  const confirmed = (await call(virtualPath, { cookie: peer })).data;
+  assert.deepEqual([confirmed.confirmedStart, confirmed.rsvp, confirmed.hasVideoCall], [start, 'yes', true]);
+  assert.deepEqual((await jobs()).map(job => job.category), ['confirmed', 'confirmed']);
 });
 
 test('weekly virtual confirmation stays individual and scoped admin removal audits and cleans the room', async t => {
@@ -6948,7 +7007,6 @@ test('meetup proposals collect fresh editable RSVPs and reject stale or unauthor
   assert.equal((await confirm(admin, 1)).status, 409);
   const now = Date.now();
   t.mock.timers.setTime(Date.parse(second));
-  assert.equal((await confirm(admin, 2)).status, 400);
   assert.equal((await respond(yes, 'yes', 2)).status, 409);
   t.mock.timers.setTime(now);
   assert.equal((await saveOrganizer([])).status, 204);
